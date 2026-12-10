@@ -5,6 +5,7 @@ from api.insights import (
     get_by_game_number,
     get_first_phase_bans,
     get_first_picks,
+    get_fearless_report,
     get_player_pools,
     get_sample,
     get_teams,
@@ -49,3 +50,16 @@ def opponent_report(team_id: str, days: int = Query(default=180, ge=1), con=Depe
         "player_pools": get_player_pools(con, team_id, team_game_ids),
         "by_game_number": get_by_game_number(con, team_id, team_game_ids),
     }
+
+
+@app.get("/opponents/{team_id}/fearless")
+def opponent_fearless(
+    team_id: str,
+    days: int = Query(default=365, ge=1),
+    include_evidence: bool = False,
+    con=Depends(get_db),
+):
+    window = get_window(con, days)
+    report = get_fearless_report(con, team_id, window, include_evidence)
+    report["window"]["days"] = days
+    return report
