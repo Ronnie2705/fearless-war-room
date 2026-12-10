@@ -26,6 +26,14 @@ Pick an opponent and get, in plain words with the evidence attached:
    ```
    This writes `.cache/warroom.duckdb` (gitignored).
 
+## Run the API
+
+After installing the requirements and ingesting the GRID data, start the API with:
+
+```powershell
+uvicorn api.main:app --reload
+```
+
 ## Data notes
 - Match data © GRID eSports GmbH and Riot Games, provided for the hackathon only. It is not in this repo.
 - Player roles aren't in the GRID feed. They are inferred from laning-phase positions, then smoothed
