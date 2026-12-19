@@ -66,14 +66,23 @@ type FirstSelection = Insight & {
   summary: string;
 };
 
-type PlayerPool = Insight & {
-  player_id: string;
-  player_name: string | null;
-  role: string | null;
+type PlayerChampionPool = Insight & {
   champion: string;
   games: number;
   wins: number;
   win_rate: number;
+  game_ids: string[];
+};
+
+type PlayerPool = Insight & {
+  player_id: string;
+  player_name: string | null;
+  role: string | null;
+  current: boolean;
+  last_game_date: string | null;
+  games: number;
+  game_ids: string[];
+  champions: PlayerChampionPool[];
 };
 
 type DraftReport = {
@@ -107,6 +116,7 @@ type FearlessPlayer = Insight & {
   player_id: string;
   player_name: string | null;
   role: string | null;
+  current: boolean;
   games: number;
   top_champions: TopChampion[];
   by_game_number: FearlessPlayerBucket[];
@@ -137,7 +147,7 @@ function formatPercent(value: number): string {
 
 function formatDate(value: string | null): string {
   if (!value) return "—";
-  const date = new Date(value);
+  const date = new Date(value.length === 10 ? `${value}T12:00:00` : value);
   return Number.isNaN(date.getTime())
     ? value
     : new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric" }).format(
@@ -383,11 +393,36 @@ function App() {
 
 function DraftTendencies({ report }: { report: DraftReport }) {
   const maxBanCount = Math.max(1, ...report.first_phase_bans.map((ban) => ban.count));
-  const roleGroups = new Map<string, PlayerPool[]>();
-  report.player_pools.forEach((pool) => {
-    const role = pool.role ?? "unassigned";
-    roleGroups.set(role, [...(roleGroups.get(role) ?? []), pool]);
-  });
+  const currentPlayers = report.player_pools.filter((player) => player.current);
+  const formerPlayers = report.player_pools.filter((player) => !player.current);
+  const playerCard = (player: PlayerPool) => (
+    <section className="role-card player-pool-card" key={player.player_id}>
+      <div className="role-card-heading">
+        <span className="role-marker" />
+        <div className="player-pool-heading">
+          <h3>{player.player_name ?? player.player_id}</h3>
+          <span>{displayRole(player.role)} · {player.games} games · n={player.n}</span>
+        </div>
+        <ConfidenceTag low={player.low_confidence} />
+        <span className="role-champion-total">{player.champions.length} champions</span>
+      </div>
+      {!player.current && (
+        <p className="pool-last-game">Last played {formatDate(player.last_game_date)}</p>
+      )}
+      <div className="pool-list">
+        {player.champions.map((pool) => (
+          <div className="pool-row" key={pool.champion}>
+            <div className="pool-champion"><strong>{pool.champion}</strong></div>
+            <div className="pool-metrics">
+              <span>{pool.games} games <small>n={pool.n}</small></span>
+              <span>{formatPercent(pool.win_rate)} win rate <small>n={pool.n}</small></span>
+              <ConfidenceTag low={pool.low_confidence} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 
   return (
     <div className="report-content">
@@ -465,39 +500,26 @@ function DraftTendencies({ report }: { report: DraftReport }) {
         <div className="section-heading-row">
           <div>
             <span className="section-kicker">PLAYER COMFORT PICKS</span>
-            <h2>Champion pools by role</h2>
+            <h2>Champion pools by player</h2>
           </div>
           <p>Games and win rates are shown for each player’s champion.</p>
         </div>
-        {roleGroups.size === 0 ? (
+        {report.player_pools.length === 0 ? (
           <EmptyState>No player champion pools were reported for this sample.</EmptyState>
         ) : (
-          <div className="role-grid">
-            {[...roleGroups.entries()].map(([role, pools]) => (
-              <section className="role-card" key={role}>
-                <div className="role-card-heading">
-                  <span className="role-marker" />
-                  <h3>{displayRole(role === "unassigned" ? null : role)}</h3>
-                  <span className="role-champion-total">{pools.length} champions</span>
-                </div>
-                <div className="pool-list">
-                  {pools.map((pool) => (
-                    <div className="pool-row" key={`${pool.player_id}-${pool.champion}`}>
-                      <div className="pool-champion">
-                        <strong>{pool.champion}</strong>
-                        <span>{pool.player_name ?? pool.player_id}</span>
-                      </div>
-                      <div className="pool-metrics">
-                        <span>{pool.games} games <small>n={pool.n}</small></span>
-                        <span>{formatPercent(pool.win_rate)} win rate <small>n={pool.n}</small></span>
-                        <ConfidenceTag low={pool.low_confidence} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ))}
-          </div>
+          <>
+            {currentPlayers.length > 0 ? (
+              <div className="role-grid">{currentPlayers.map(playerCard)}</div>
+            ) : (
+              <EmptyState>No current-roster player champion pools were reported for this sample.</EmptyState>
+            )}
+            {formerPlayers.length > 0 && (
+              <details className="former-players">
+                <summary>Former players</summary>
+                <div className="role-grid">{formerPlayers.map(playerCard)}</div>
+              </details>
+            )}
+          </>
         )}
       </section>
     </div>

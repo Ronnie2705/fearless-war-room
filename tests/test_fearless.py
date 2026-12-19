@@ -52,6 +52,8 @@ def con():
 
     games.extend(
         [
+            ("swap-1", "swap-series", 1, "team-z", "team-r", "team-z", datetime(2026, 11, 25)),
+            ("swap-2", "swap-series", 2, "team-r", "team-z", "team-z", datetime(2026, 11, 26)),
             ("g1", "bo3", 1, "team-a", "team-b", "team-b", datetime(2026, 12, 1, 11)),
             ("u-g1", "unqualified-series", 1, "team-c", "team-d", "team-c", datetime(2026, 12, 1, 11, 30)),
             ("g2", "bo3", 2, "team-b", "team-a", "team-a", datetime(2026, 12, 1, 12)),
@@ -60,6 +62,8 @@ def con():
     )
     picks.extend(
         [
+            ("swap-1", "team-z", " Team Z ", "bot-old", " Old Bot ", "Jinx", "bot", False),
+            ("swap-2", "team-z", " Team Z ", "bot-new", " New Bot ", "Varus", "bot", True),
             ("g1", "team-a", "Team A", "player-a", "Player A", "PocketX", "mid", False),
             ("g1", "team-b", "Team B", "player-b", "Player B", "ComfortA", "mid", True),
             ("u-g1", "team-c", "Team C", "player-c", "Player C", "RareC", "top", True),
@@ -141,3 +145,16 @@ def test_fearless_evidence_is_omitted_unless_requested(con):
     report = opponent_fearless("team-a", days=365, con=con)
 
     assert "evidence" not in report
+
+
+def test_fearless_defaults_to_current_roster_and_can_include_former_players(con):
+    report = opponent_fearless("team-z", days=365, con=con)
+    all_players = opponent_fearless("team-z", days=365, include_former=True, con=con)
+
+    assert [player["player_id"] for player in report["players"]] == ["bot-new"]
+    assert report["players"][0]["current"] is True
+    assert report["players"][0]["player_name"] == "New Bot"
+    assert report["team_name"] == "Team Z"
+    players = {player["player_id"]: player for player in all_players["players"]}
+    assert players["bot-new"]["current"] is True
+    assert players["bot-old"]["current"] is False

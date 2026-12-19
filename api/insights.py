@@ -13,6 +13,10 @@ def _iso(value):
     return value.isoformat() if value is not None else None
 
 
+def _trim_name(value):
+    return value.strip() if isinstance(value, str) else value
+
+
 def _with_confidence(item: dict, n: int) -> dict:
     item["n"] = n
     item["low_confidence"] = n < 5
@@ -60,7 +64,7 @@ def get_teams(con, window: dict) -> list[dict]:
     return [
         {
             "team_id": row[0],
-            "team_name": row[1],
+            "team_name": _trim_name(row[1]),
             "games": row[2],
             "game_ids": row[3],
             "window": {"start": _iso(window["start"]), "end": _iso(window["end"])},
@@ -352,7 +356,7 @@ def get_first_selection(con, team_id: str, game_ids: list[str]) -> dict:
             [*parameters, team_id],
         ).fetchone()
         if row and row[0]:
-            team_name = row[0]
+            team_name = _trim_name(row[0])
 
     return _with_confidence(
         {
@@ -369,38 +373,139 @@ def get_first_selection(con, team_id: str, game_ids: list[str]) -> dict:
     )
 
 
+def _latest_team_game(con, team_id: str, game_ids: list[str]):
+    game_filter, parameters = _game_filter("g.game_id", game_ids)
+    if not game_filter:
+        return None
+    return con.execute(
+        f"""SELECT g.game_id, g.scheduled_start
+            FROM games g
+            WHERE {game_filter} AND (g.blue_team_id = ? OR g.red_team_id = ?)
+            ORDER BY g.scheduled_start DESC NULLS LAST,
+                     g.game_number DESC NULLS LAST, g.game_id DESC
+            LIMIT 1""",
+        [*parameters, team_id, team_id],
+    ).fetchone()
+
+
+def _current_roster(con, team_id: str, game_ids: list[str]) -> set[str]:
+    latest_game = _latest_team_game(con, team_id, game_ids)
+    if latest_game is None:
+        return set()
+    return {
+        row[0]
+        for row in con.execute(
+            """SELECT DISTINCT player_id FROM picks
+               WHERE game_id = ? AND team_id = ? AND player_id IS NOT NULL""",
+            [latest_game[0], team_id],
+        ).fetchall()
+    }
+
+
 def get_player_pools(con, team_id: str, game_ids: list[str]) -> list[dict]:
     game_filter, parameters = _game_filter("p.game_id", game_ids)
     if not game_filter:
         return []
 
     rows = con.execute(
-        f"""SELECT p.player_id, p.player_name, p.role, p.champion,
-                   count(DISTINCT p.game_id) AS games,
-                   count(DISTINCT p.game_id) FILTER (WHERE p.won) AS wins,
-                   list(DISTINCT p.game_id ORDER BY p.game_id) AS game_ids
-            FROM picks p
-            WHERE {game_filter} AND p.team_id = ? AND p.champion IS NOT NULL
-            GROUP BY p.player_id, p.player_name, p.role, p.champion
-            ORDER BY p.role, games DESC, p.player_id, p.champion""",
+        f"""SELECT p.game_id, p.player_id, p.player_name, p.role, p.champion,
+                   p.won, g.scheduled_start, g.game_number
+            FROM picks p JOIN games g ON g.game_id = p.game_id
+            WHERE {game_filter} AND p.team_id = ? AND p.player_id IS NOT NULL
+            ORDER BY g.scheduled_start, g.game_number NULLS FIRST,
+                     g.game_id, p.player_id, p.champion""",
         [*parameters, team_id],
     ).fetchall()
-    return [
-        _with_confidence(
+    current_roster = _current_roster(con, team_id, game_ids)
+    players = {}
+    for game_id, player_id, player_name, role, champion, won, played_at, game_number in rows:
+        player = players.setdefault(
+            player_id,
             {
-                "player_id": row[0],
-                "player_name": row[1],
-                "role": row[2],
-                "champion": row[3],
-                "games": row[4],
-                "wins": row[5],
-                "win_rate": row[5] / row[4] if row[4] else 0.0,
-                "game_ids": row[6],
+                "player_id": player_id,
+                "player_name": None,
+                "role": None,
+                "games": set(),
+                "champions": defaultdict(lambda: {"games": set(), "wins": set()}),
+                "first_played_at": played_at,
+                "last_played_at": played_at,
+                "latest_order": None,
             },
-            row[4],
         )
-        for row in rows
-    ]
+        order = (played_at, game_number if game_number is not None else -1, game_id)
+        if player["latest_order"] is None or order >= player["latest_order"]:
+            player["latest_order"] = order
+            player["last_played_at"] = played_at
+            if _trim_name(player_name):
+                player["player_name"] = _trim_name(player_name)
+            if role:
+                player["role"] = role
+        if played_at < player["first_played_at"]:
+            player["first_played_at"] = played_at
+        player["games"].add(game_id)
+        if champion is not None:
+            champion_stats = player["champions"][champion]
+            champion_stats["games"].add(game_id)
+            if won:
+                champion_stats["wins"].add(game_id)
+
+    result = []
+    for player in players.values():
+        game_list = sorted(player["games"])
+        games_count = len(game_list)
+        date_range = {
+            "start": _iso(player["first_played_at"]),
+            "end": _iso(player["last_played_at"]),
+        }
+        last_game_date = _iso(player["last_played_at"])
+        if last_game_date:
+            last_game_date = last_game_date.split("T", 1)[0]
+        champions = []
+        for champion, stats in sorted(
+            player["champions"].items(),
+            key=lambda item: (-len(item[1]["games"]), item[0]),
+        ):
+            champion_games = sorted(stats["games"])
+            champion_wins = stats["wins"]
+            count = len(champion_games)
+            champions.append(
+                _with_confidence(
+                    {
+                        "champion": champion,
+                        "games": count,
+                        "wins": len(champion_wins),
+                        "win_rate": len(champion_wins) / count if count else 0.0,
+                        "game_ids": champion_games,
+                        "window": date_range,
+                    },
+                    count,
+                )
+            )
+        result.append(
+            _with_confidence(
+                {
+                    "player_id": player["player_id"],
+                    "player_name": player["player_name"],
+                    "role": player["role"],
+                    "current": player["player_id"] in current_roster,
+                    "last_game_date": last_game_date,
+                    "games": games_count,
+                    "game_ids": game_list,
+                    "window": date_range,
+                    "champions": champions,
+                },
+                games_count,
+            )
+        )
+    return sorted(
+        result,
+        key=lambda player: (
+            not player["current"],
+            player["role"] or "",
+            player["player_name"] or "",
+            player["player_id"],
+        ),
+    )
 
 
 def get_by_game_number(con, team_id: str, game_ids: list[str]) -> list[dict]:
@@ -474,7 +579,9 @@ def _fearless_buckets(rows: list[dict], window: dict) -> list[dict]:
     return result
 
 
-def _player_fearless_summary(rows: list[dict], window: dict) -> list[dict]:
+def _player_fearless_summary(
+    rows: list[dict], window: dict, current_roster: set[str]
+) -> list[dict]:
     players = defaultdict(list)
     for row in rows:
         if row["champion"] is not None and row["game_number"] is not None:
@@ -565,6 +672,7 @@ def _player_fearless_summary(rows: list[dict], window: dict) -> list[dict]:
                     "player_id": player_id,
                     "player_name": player_name,
                     "role": role,
+                    "current": player_id in current_roster,
                     "games": player_games,
                     "top_champions": top_items,
                     "by_game_number": by_game_number,
@@ -577,10 +685,15 @@ def _player_fearless_summary(rows: list[dict], window: dict) -> list[dict]:
 
 
 def get_fearless_report(
-    con, team_id: str, window: dict, include_evidence: bool = False
+    con,
+    team_id: str,
+    window: dict,
+    include_evidence: bool = False,
+    include_former: bool = False,
 ) -> dict:
     """Compare pocket picks with the league and show comfort picks used in series."""
     analysis_game_ids = set(window["game_ids"])
+    current_roster = _current_roster(con, team_id, window["game_ids"])
     if not analysis_game_ids:
         empty_window = {"start": None, "end": None}
         buckets = _fearless_buckets([], empty_window)
@@ -648,6 +761,8 @@ def get_fearless_report(
         won,
         team_name,
     ) in rows:
+        player_name = _trim_name(player_name)
+        team_name = _trim_name(team_name)
         history = history_by_player[player_id]
         champ_counts = champion_history[player_id]
         cutoff = played_at - timedelta(days=180)
@@ -687,10 +802,14 @@ def get_fearless_report(
             champ_counts[champion] += 1
 
     team_metric_rows = [row for row in aggregate_rows if row["team_id"] == team_id]
-    team_name = max(team_names, default=(None, team_id), key=lambda item: item[0])[1]
+    team_name = _trim_name(
+        max(team_names, default=(None, team_id), key=lambda item: item[0])[1]
+    )
     team_buckets = _fearless_buckets(team_metric_rows, window)
     league_buckets = _fearless_buckets(aggregate_rows, window)
-    players = _player_fearless_summary(team_rows, window)
+    players = _player_fearless_summary(team_rows, window, current_roster)
+    if not include_former:
+        players = [player for player in players if player["current"]]
 
     team_game_ids = sorted({row["game_id"] for row in team_rows})
     game_one = next(item for item in team_buckets if item["game_number"] == "1")

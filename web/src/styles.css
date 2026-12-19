@@ -191,10 +191,14 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .section-heading-row > p { max-width: 440px; margin: 0; color: #8c99a5; font-size: 11px; line-height: 1.6; }
 .role-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
 .role-card { overflow: hidden; }
+.player-pool-card { border: 1px solid #29343f; border-radius: 6px; background: rgb(16 23 30 / 72%); }
 .role-card-heading { min-height: 51px; padding: 0 16px; display: flex; align-items: center; gap: 9px; border-bottom: 1px solid #29343f; background: rgb(25 35 45 / 48%); }
 .role-marker { width: 7px; height: 7px; border-radius: 2px; background: var(--mint); transform: rotate(45deg); }
 .role-card-heading h3 { margin: 0; font: 600 12px var(--display); }
+.player-pool-heading { min-width: 0; display: grid; gap: 4px; }
+.player-pool-heading > span { color: #83909b; font: 9px var(--mono); }
 .role-champion-total { margin-left: auto; color: #75828e; font: 9px var(--mono); }
+.pool-last-game { margin: 0; padding: 8px 16px 0; color: #87949f; font: 9px var(--mono); }
 .pool-row { min-height: 61px; padding: 11px 16px; display: flex; align-items: center; justify-content: space-between; gap: 15px; border-bottom: 1px solid rgb(42 53 64 / 68%); }
 .pool-row:last-child { border-bottom: 0; }
 .pool-champion { min-width: 0; display: grid; gap: 4px; }
@@ -203,6 +207,9 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .pool-metrics { display: flex; align-items: center; justify-content: flex-end; gap: 12px; color: #d0d7dc; font: 10px var(--mono); white-space: nowrap; }
 .pool-metrics small { color: #81909b; }
 .pool-metrics .confidence-tag { font-size: 8px; }
+.former-players { margin-top: 20px; border: 1px solid #29343f; border-radius: 6px; background: rgb(12 19 26 / 40%); }
+.former-players > summary { padding: 13px 16px; color: #aab4bc; cursor: pointer; font: 600 11px var(--display); }
+.former-players[open] > .role-grid { padding: 0 13px 13px; }
 
 .summary-callout { position: relative; margin-bottom: 17px; padding: 23px 26px 21px; overflow: hidden; border: 1px solid rgb(100 226 194 / 25%); border-radius: 8px; background: linear-gradient(100deg, rgb(24 52 50 / 55%), rgb(17 26 34 / 95%) 68%); }
 .summary-callout::after { position: absolute; top: -80px; right: -40px; width: 220px; height: 220px; border: 1px solid rgb(100 226 194 / 11%); border-radius: 50%; box-shadow: 0 0 0 22px rgb(100 226 194 / 2%), 0 0 0 44px rgb(100 226 194 / 2%); content: ""; pointer-events: none; }

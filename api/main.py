@@ -66,9 +66,12 @@ def opponent_fearless(
     team_id: str,
     days: int = Query(default=365, ge=1),
     include_evidence: bool = False,
+    include_former: bool = False,
     con=Depends(get_db),
 ):
     window = get_window(con, days)
-    report = get_fearless_report(con, team_id, window, include_evidence)
+    report = get_fearless_report(
+        con, team_id, window, include_evidence, include_former
+    )
     report["window"]["days"] = days
     return report

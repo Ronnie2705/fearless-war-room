@@ -37,6 +37,10 @@ ROLE_WINDOW = (120, 420)
 OBJECTIVE_PREFIXES = ("voidGrub", "riftHerald", "baron", "riftScuttler")
 
 
+def trim_name(value):
+    return value.strip() if isinstance(value, str) else value
+
+
 def zone(x: float, y: float) -> str:
     """Classify a Summoner's Rift position (blue base bottom-left, ~0..15000 units)."""
     if (x < 4200 and y < 4200) or (x > 10600 and y > 10600):
@@ -131,9 +135,9 @@ def process_series(path_str: str) -> dict:
             roles = infer_roles(gid, players, zone_counts, scuttles)
             for p in players:
                 picks.append({
-                    "series_id": series_id, "game_id": gid, "team_id": tm["id"], "team_name": tm.get("name"),
+                    "series_id": series_id, "game_id": gid, "team_id": tm["id"], "team_name": trim_name(tm.get("name")),
                     "side": tm.get("side"), "won": bool(tm.get("won")), "player_id": p["id"],
-                    "player_name": p.get("name"), "champion": (p.get("character") or {}).get("name"),
+                    "player_name": trim_name(p.get("name")), "champion": (p.get("character") or {}).get("name"),
                     "role": roles.get(p["id"], "unknown"), "kills": p.get("kills"), "deaths": p.get("deaths"),
                     "gold": p.get("totalMoneyEarned"), "vision_score": p.get("visionScore"),
                 })

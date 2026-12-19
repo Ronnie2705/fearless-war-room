@@ -73,6 +73,9 @@ def con():
             ("g1", "team-1", "Blue Team", "p2", "Player Two", "Braum", "support", True),
             ("g2", "team-1", "Blue Team", "p2", "Player Two", "Braum", "support", False),
             ("g3", "team-1", "Blue Team", "p2", "Player Two", "Leona", "support", True),
+            ("g1", "team-1", "Blue Team", "bot-old", "Old Bot", "Jinx", "bot", False),
+            ("g2", "team-1", "Blue Team", "bot-old", "Old Bot", "KaiSa", "bot", False),
+            ("g3", "team-1", "Blue Team", "bot-new", "New Bot", "Varus", "bot", True),
             ("g1", "team-2", "Red Team", "p3", "Player Three", "Orianna", "mid", False),
             ("g2", "team-2", "Red Team", "p3", "Player Three", "Orianna", "mid", True),
             ("g3", "team-2", "Red Team", "p3", "Player Three", "Ahri", "mid", False),
@@ -137,12 +140,50 @@ def test_first_picks_follow_draft_order_even_when_team_is_red(con):
 def test_player_pools_report_games_wins_and_win_rate(con):
     sample = get_sample(con, "team-1", get_window(con, 180)["game_ids"])
     pools = get_player_pools(con, "team-1", sample["game_ids"])
-    ahri = next(item for item in pools if item["player_id"] == "p1" and item["champion"] == "Ahri")
+    player = next(item for item in pools if item["player_id"] == "p1")
+    ahri = next(item for item in player["champions"] if item["champion"] == "Ahri")
 
-    assert (ahri["role"], ahri["games"], ahri["wins"]) == ("mid", 2, 1)
+    assert (player["role"], ahri["games"], ahri["wins"]) == ("mid", 2, 1)
     assert ahri["win_rate"] == 0.5
     assert ahri["n"] == 2 and ahri["low_confidence"] is True
-    assert [item["role"] for item in pools] == sorted(item["role"] for item in pools)
+    assert all(item["current"] for item in pools[:-1])
+    assert pools[-1]["player_id"] == "bot-old"
+
+
+def test_player_pools_mark_the_bot_laner_swap_from_the_latest_game(con):
+    report = opponent_report("team-1", days=180, con=con)
+    players = {player["player_id"]: player for player in report["player_pools"]}
+
+    assert players["bot-old"]["current"] is False
+    assert players["bot-old"]["last_game_date"] == "2026-03-01"
+    assert players["bot-new"]["current"] is True
+    assert players["bot-new"]["player_name"] == "New Bot"
+    assert players["bot-new"]["last_game_date"] == "2026-05-01"
+    assert players["bot-new"]["role"] == "bot"
+    assert report["player_pools"][0]["current"] is True
+
+
+def test_latest_game_without_player_picks_does_not_reuse_the_previous_roster(con):
+    con.execute("DELETE FROM picks WHERE game_id = 'g3' AND team_id = 'team-1'")
+
+    report = opponent_report("team-1", days=180, con=con)
+
+    assert report["player_pools"]
+    assert all(player["current"] is False for player in report["player_pools"])
+
+
+def test_api_trims_player_and_team_names(con):
+    con.execute("UPDATE picks SET team_name = ' Cloud9 Kia ' WHERE team_id = 'team-1'")
+    con.execute(
+        """UPDATE picks SET player_name = ' Player One '
+           WHERE team_id = 'team-1' AND player_id = 'p1'"""
+    )
+
+    report = opponent_report("team-1", days=180, con=con)
+
+    player = next(item for item in report["player_pools"] if item["player_id"] == "p1")
+    assert player["player_name"] == "Player One"
+    assert "Cloud9 Kia" in report["first_selection"]["summary"]
 
 
 def test_game_number_breakdown_has_win_rates(con):
@@ -167,6 +208,7 @@ def test_opponent_report_includes_window_and_evidence(con):
         "by_game_number",
     ):
         assert all("n" in item and "game_ids" in item for item in report[key])
+    assert all("current" in item for item in report["player_pools"])
 
 
 def test_first_selection_reports_2026_side_and_order_combinations(con):
