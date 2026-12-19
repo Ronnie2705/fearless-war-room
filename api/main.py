@@ -1,4 +1,5 @@
 from fastapi import Depends, FastAPI, Query
+from fastapi.middleware.cors import CORSMiddleware
 
 from api.db import connect_db
 from api.insights import (
@@ -13,6 +14,12 @@ from api.insights import (
 )
 
 app = FastAPI(title="Fearless War Room API")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
 
 
 def get_db():
