@@ -274,8 +274,7 @@ function App() {
                   <span className="team-card-name">{team.team_name}</span>
                   <span className="team-card-meta">
                     <span>{team.games} games</span>
-                    <span className="meta-divider">·</span>
-                    <SampleText n={team.n} low={team.low_confidence} />
+                    <ConfidenceTag low={team.low_confidence} />
                   </span>
                   <span className="team-card-arrow" aria-hidden="true">↗</span>
                 </button>
