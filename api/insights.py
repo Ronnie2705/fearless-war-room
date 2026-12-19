@@ -147,8 +147,77 @@ def get_first_phase_bans(con, team_id: str, game_ids: list[str], total_games: in
     ]
 
 
+def _first_draft_games(
+    con, team_id: str, game_ids: list[str], year: int | None = None
+) -> list[dict]:
+    game_filter, parameters = _game_filter("g.game_id", game_ids)
+    if not game_filter:
+        return []
+
+    year_filter = "AND EXTRACT(YEAR FROM g.scheduled_start) = ?" if year else ""
+    year_parameters = [year] if year else []
+    rows = con.execute(
+        f"""SELECT g.game_id, g.game_number, g.scheduled_start,
+                   g.blue_team_id, g.red_team_id, d.seq, d.team_id
+            FROM games g
+            LEFT JOIN draft d ON d.game_id = g.game_id AND d.seq IN (1, 7)
+            WHERE {game_filter} AND (g.blue_team_id = ? OR g.red_team_id = ?)
+                {year_filter}
+            ORDER BY g.scheduled_start, g.game_id, d.seq""",
+        [*parameters, team_id, team_id, *year_parameters],
+    ).fetchall()
+
+    games = {}
+    for game_id, game_number, played_at, blue_team_id, red_team_id, seq, drafter_id in rows:
+        game = games.setdefault(
+            game_id,
+            {
+                "game_number": game_number,
+                "played_at": played_at,
+                "blue_team_id": blue_team_id,
+                "red_team_id": red_team_id,
+                "sequence_teams": {1: [], 7: []},
+            },
+        )
+        if seq in game["sequence_teams"]:
+            game["sequence_teams"][seq].append(drafter_id)
+
+    result = []
+    for game_id, game in games.items():
+        seq_one_teams = game["sequence_teams"][1]
+        seq_seven_teams = game["sequence_teams"][7]
+        if len(seq_one_teams) != 1 or len(seq_seven_teams) != 1:
+            continue
+        first_team_id = seq_one_teams[0]
+        if first_team_id is None or seq_seven_teams[0] != first_team_id:
+            continue
+
+        is_blue = game["blue_team_id"] == team_id
+        is_red = game["red_team_id"] == team_id
+        if is_blue == is_red or first_team_id not in (
+            game["blue_team_id"], game["red_team_id"]
+        ):
+            continue
+
+        result.append(
+            {
+                "game_id": game_id,
+                "game_number": game["game_number"],
+                "played_at": game["played_at"],
+                "side": "blue" if is_blue else "red",
+                "drafted_first": first_team_id == team_id,
+            }
+        )
+    return result
+
+
 def get_first_picks(con, team_id: str, game_ids: list[str]) -> list[dict]:
-    game_filter, parameters = _game_filter("d.game_id", game_ids)
+    first_game_ids = [
+        game["game_id"]
+        for game in _first_draft_games(con, team_id, game_ids)
+        if game["drafted_first"]
+    ]
+    game_filter, parameters = _game_filter("d.game_id", first_game_ids)
     if not game_filter:
         return []
 
@@ -157,7 +226,6 @@ def get_first_picks(con, team_id: str, game_ids: list[str]) -> list[dict]:
                    count(DISTINCT d.game_id) AS pick_count,
                    list(DISTINCT d.game_id ORDER BY d.game_id) AS game_ids
             FROM draft d
-            JOIN games g ON g.game_id = d.game_id AND g.blue_team_id = d.team_id
             WHERE {game_filter} AND d.team_id = ? AND d.seq = 7
                 AND d.champion IS NOT NULL
             GROUP BY d.champion
@@ -172,6 +240,133 @@ def get_first_picks(con, team_id: str, game_ids: list[str]) -> list[dict]:
         )
         for row in rows
     ]
+
+
+def _selection_window(games: list[dict]) -> dict:
+    dates = [game["played_at"] for game in games if game["played_at"] is not None]
+    return {
+        "start": _iso(min(dates)) if dates else None,
+        "end": _iso(max(dates)) if dates else None,
+    }
+
+
+def _selection_metric(
+    games: list[dict], matching_games: list[dict], window: dict
+) -> dict:
+    n = len(games)
+    return _with_confidence(
+        {
+            "count": len(matching_games),
+            "share": len(matching_games) / n if n else 0.0,
+            "game_ids": [game["game_id"] for game in matching_games],
+            "window": window,
+        },
+        n,
+    )
+
+
+def _selection_combinations(games: list[dict], window: dict) -> list[dict]:
+    result = []
+    for side in ("blue", "red"):
+        for draft_order in ("first", "second"):
+            matching_games = [
+                game
+                for game in games
+                if game["side"] == side
+                and game["drafted_first"] == (draft_order == "first")
+            ]
+            metric = _selection_metric(games, matching_games, window)
+            result.append(
+                {
+                    "side": side,
+                    "draft_order": draft_order,
+                    **metric,
+                }
+            )
+    return result
+
+
+def _selection_summary(team_name: str, games: list[dict]) -> str:
+    if not games:
+        return f"No 2026 games for {team_name} had a clear first-draft order recorded."
+
+    first_games = [game for game in games if game["drafted_first"]]
+    blue_first = sum(game["side"] == "blue" for game in first_games)
+    red_first = sum(game["side"] == "red" for game in first_games)
+    if red_first > blue_first:
+        first_side = "When they drafted first, they were usually on red side."
+    elif blue_first > red_first:
+        first_side = "When they drafted first, they were usually on blue side."
+    elif first_games:
+        first_side = "When they drafted first, they split evenly between blue and red side."
+    else:
+        first_side = "They did not draft first in these games."
+
+    return (
+        f"Across {len(games)} 2026 games with a clear draft order, {team_name} "
+        f"drafted first in {len(first_games) / len(games):.0%} and played blue side "
+        f"in {sum(game['side'] == 'blue' for game in games) / len(games):.0%} "
+        f"of games. {first_side}"
+    )
+
+
+def get_first_selection(con, team_id: str, game_ids: list[str]) -> dict:
+    games = _first_draft_games(con, team_id, game_ids, year=2026)
+    window = _selection_window(games)
+    drafted_first = [game for game in games if game["drafted_first"]]
+    blue_side = [game for game in games if game["side"] == "blue"]
+    combinations = _selection_combinations(games, window)
+
+    by_game_number = []
+    for label, game_filter in (
+        ("1", lambda game: game["game_number"] == 1),
+        ("2+", lambda game: game["game_number"] is not None and game["game_number"] >= 2),
+    ):
+        bucket = [game for game in games if game_filter(game)]
+        bucket_window = _selection_window(bucket)
+        bucket_first = [game for game in bucket if game["drafted_first"]]
+        bucket_blue = [game for game in bucket if game["side"] == "blue"]
+        by_game_number.append(
+            _with_confidence(
+                {
+                    "game_number": label,
+                    "games": len(bucket),
+                    "game_ids": [game["game_id"] for game in bucket],
+                    "window": bucket_window,
+                    "drafted_first": _selection_metric(bucket, bucket_first, bucket_window),
+                    "blue_side": _selection_metric(bucket, bucket_blue, bucket_window),
+                    "combinations": _selection_combinations(bucket, bucket_window),
+                },
+                len(bucket),
+            )
+        )
+
+    game_ids = [game["game_id"] for game in games]
+    team_name = team_id
+    if game_ids:
+        game_filter, parameters = _game_filter("p.game_id", game_ids)
+        row = con.execute(
+            f"""SELECT arg_max(p.team_name, g.scheduled_start)
+                FROM picks p JOIN games g ON g.game_id = p.game_id
+                WHERE {game_filter} AND p.team_id = ? AND p.team_name IS NOT NULL""",
+            [*parameters, team_id],
+        ).fetchone()
+        if row and row[0]:
+            team_name = row[0]
+
+    return _with_confidence(
+        {
+            "games": len(games),
+            "game_ids": game_ids,
+            "window": window,
+            "drafted_first": _selection_metric(games, drafted_first, window),
+            "blue_side": _selection_metric(games, blue_side, window),
+            "combinations": combinations,
+            "by_game_number": by_game_number,
+            "summary": _selection_summary(team_name, games),
+        },
+        len(games),
+    )
 
 
 def get_player_pools(con, team_id: str, game_ids: list[str]) -> list[dict]:

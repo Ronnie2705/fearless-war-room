@@ -21,6 +21,6 @@ app shows must be explained in plain words and carry its evidence.
 - Every insight returned by the API includes `n` (sample size), the time window and the games it came from.
 - Use a 180-day lookback by default and weight recent patches more heavily.
 - Roles come from `picks.role`; it is inferred, so don't add logic that assumes it is perfect.
-- Draft order: seq 1-6 ban1, 7-12 pick1, 13-16 ban2, 17-20 pick2. Blue side acts first in each phase.
+- Draft order: seq 1-6 ban1, 7-12 pick1, 13-16 ban2, 17-20 pick2. Since 2026, side (blue/red) and draft order (first/second pick) are separate choices; never infer draft order from side. The team making seq 1 (and seq 7) drafts first.
 - Fearless: a champion picked earlier in a series can't be picked again by either team in that series.
 - Write tests for every query that produces an insight, using small hand-made DuckDB fixtures (never real data).

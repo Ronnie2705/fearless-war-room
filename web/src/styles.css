@@ -175,6 +175,16 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .rank { color: #667582; font: 9px var(--mono); }
 .first-pick-item > strong { font-size: 12px; }
 .pick-count { color: #96a3ae; font: 9px var(--mono); white-space: nowrap; }
+.selection-habits-card { margin-top: 21px; padding: 13px; border: 1px solid #2b3944; border-radius: 6px; background: rgb(12 19 26 / 62%); }
+.selection-habits-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.selection-habits-heading h3 { margin: 0; font: 600 11px var(--display); }
+.selection-habits-heading > span { display: flex; align-items: center; gap: 5px; color: #85929e; font: 8px var(--mono); white-space: nowrap; }
+.selection-habits-card > p { margin: 9px 0 11px; color: #96a3ae; font-size: 10px; line-height: 1.5; }
+.selection-combination-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.selection-combination { min-width: 0; padding: 8px; display: grid; gap: 5px; border: 1px solid #293540; border-radius: 4px; background: rgb(20 28 36 / 75%); }
+.selection-combination > span { color: #91a0ac; font-size: 9px; text-transform: capitalize; }
+.selection-combination > strong { color: #e5ebef; font: 600 12px var(--mono); }
+.selection-combination > small { display: flex; align-items: center; gap: 5px; color: #75828e; font: 8px var(--mono); }
 .pool-section, .player-fearless-section { margin-top: 35px; }
 .section-heading-row { margin-bottom: 16px; display: flex; align-items: flex-end; justify-content: space-between; gap: 30px; }
 .section-heading-row h2 { margin: 7px 0 0; font: 600 20px var(--display); letter-spacing: -.6px; }

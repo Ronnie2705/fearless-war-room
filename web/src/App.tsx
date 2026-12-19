@@ -33,6 +33,39 @@ type ChampionCount = Insight & {
   count: number;
 };
 
+type SelectionMetric = Insight & {
+  count: number;
+  share: number;
+  game_ids: string[];
+  window: { start: string | null; end: string | null };
+};
+
+type SelectionCombination = SelectionMetric & {
+  side: "blue" | "red";
+  draft_order: "first" | "second";
+};
+
+type SelectionGameBucket = Insight & {
+  game_number: "1" | "2+";
+  games: number;
+  game_ids: string[];
+  window: { start: string | null; end: string | null };
+  drafted_first: SelectionMetric;
+  blue_side: SelectionMetric;
+  combinations: SelectionCombination[];
+};
+
+type FirstSelection = Insight & {
+  games: number;
+  game_ids: string[];
+  window: { start: string | null; end: string | null };
+  drafted_first: SelectionMetric;
+  blue_side: SelectionMetric;
+  combinations: SelectionCombination[];
+  by_game_number: SelectionGameBucket[];
+  summary: string;
+};
+
 type PlayerPool = Insight & {
   player_id: string;
   player_name: string | null;
@@ -47,7 +80,8 @@ type DraftReport = {
   sample: Insight & { game_count: number; series_count: number };
   window: { days: number; start: string | null; end: string | null };
   first_phase_bans: ChampionCount[];
-  first_picks: ChampionCount[];
+  first_picks_when_drafting_first: ChampionCount[];
+  first_selection: FirstSelection;
   player_pools: PlayerPool[];
 };
 
@@ -390,15 +424,15 @@ function DraftTendencies({ report }: { report: DraftReport }) {
 
         <section className="panel first-pick-panel">
           <div className="panel-heading">
-            <div><span className="panel-icon pick-icon">↗</span><h2>Blue-side first picks</h2></div>
-            <span className="panel-caption">Pick 1</span>
+            <div><span className="panel-icon pick-icon">↗</span><h2>First picks (when they draft first)</h2></div>
+            <span className="panel-caption">Opening pick</span>
           </div>
-          <p className="panel-description">When they play blue side, these are their most frequent first picks.</p>
-          {report.first_picks.length === 0 ? (
-            <EmptyState>No blue-side first picks in this sample.</EmptyState>
+          <p className="panel-description">These are their most frequent opening picks when they had the first draft turn, whether they played blue or red.</p>
+          {report.first_picks_when_drafting_first.length === 0 ? (
+            <EmptyState>No first picks when drafting first in this sample.</EmptyState>
           ) : (
             <div className="first-pick-list">
-              {report.first_picks.map((pick, index) => (
+              {report.first_picks_when_drafting_first.map((pick, index) => (
                 <div className="first-pick-item" key={pick.champion}>
                   <span className="rank">{String(index + 1).padStart(2, "0")}</span>
                   <strong>{pick.champion}</strong>
@@ -408,6 +442,22 @@ function DraftTendencies({ report }: { report: DraftReport }) {
               ))}
             </div>
           )}
+          <section className="selection-habits-card">
+            <div className="selection-habits-heading">
+              <h3>First Selection habits</h3>
+              <span>{report.first_selection.games} games · n={report.first_selection.n}<ConfidenceTag low={report.first_selection.low_confidence} /></span>
+            </div>
+            <p>{report.first_selection.summary}</p>
+            <div className="selection-combination-grid">
+              {report.first_selection.combinations.map((combination) => (
+                <div className="selection-combination" key={`${combination.side}-${combination.draft_order}`}>
+                  <span>{combination.side} side · {combination.draft_order} pick</span>
+                  <strong>{combination.count} {combination.count === 1 ? "game" : "games"}</strong>
+                  <small>n={combination.n}<ConfidenceTag low={combination.low_confidence} /></small>
+                </div>
+              ))}
+            </div>
+          </section>
         </section>
       </div>
 

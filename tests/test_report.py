@@ -30,7 +30,8 @@ def con():
         [
             ("g1", "s1", 1, "team-1", "team-2", "team-1", datetime(2026, 1, 1)),
             ("g2", "s1", 2, "team-2", "team-1", "team-2", datetime(2026, 3, 1)),
-            ("g3", "s2", 3, "team-1", "team-2", "team-1", datetime(2026, 5, 1)),
+            ("g3", "s2", 3, "team-2", "team-1", "team-1", datetime(2026, 5, 1)),
+            ("g4", "s3", 1, "team-1", "team-2", "team-1", datetime(2025, 9, 1)),
         ],
     )
     connection.execute(
@@ -52,6 +53,8 @@ def con():
             ("g3", 1, "team-1", "BanA"),
             ("g3", 4, "team-2", "BanC"),
             ("g3", 7, "team-1", "Ahri"),
+            ("g4", 1, "team-1", "BanA"),
+            ("g4", 7, "team-1", "Ahri"),
         ],
     )
     connection.execute(
@@ -73,6 +76,7 @@ def con():
             ("g1", "team-2", "Red Team", "p3", "Player Three", "Orianna", "mid", False),
             ("g2", "team-2", "Red Team", "p3", "Player Three", "Orianna", "mid", True),
             ("g3", "team-2", "Red Team", "p3", "Player Three", "Ahri", "mid", False),
+            ("g4", "team-1", "Blue Team", "p1", "Player One", "Ahri", "mid", True),
         ],
     )
     yield connection
@@ -120,7 +124,7 @@ def test_first_phase_bans_are_counted_per_game(con):
     }
 
 
-def test_first_picks_only_count_when_team_is_blue(con):
+def test_first_picks_follow_draft_order_even_when_team_is_red(con):
     sample = get_sample(con, "team-1", get_window(con, 180)["game_ids"])
     picks = get_first_picks(con, "team-1", sample["game_ids"])
 
@@ -156,5 +160,54 @@ def test_opponent_report_includes_window_and_evidence(con):
     assert report["sample"]["game_count"] == 3
     assert report["window"]["days"] == 180
     assert report["evidence"]["game_ids"] == ["g1", "g2", "g3"]
-    for key in ("first_phase_bans", "first_picks", "player_pools", "by_game_number"):
+    for key in (
+        "first_phase_bans",
+        "first_picks_when_drafting_first",
+        "player_pools",
+        "by_game_number",
+    ):
         assert all("n" in item and "game_ids" in item for item in report[key])
+
+
+def test_first_selection_reports_2026_side_and_order_combinations(con):
+    report = opponent_report("team-1", days=365, con=con)
+    selection = report["first_selection"]
+
+    assert selection["games"] == 3
+    assert selection["n"] == 3 and selection["low_confidence"] is True
+    assert selection["drafted_first"]["count"] == 2
+    assert selection["drafted_first"]["share"] == pytest.approx(2 / 3)
+    assert selection["blue_side"]["count"] == 1
+    assert selection["blue_side"]["share"] == pytest.approx(1 / 3)
+    combinations = {
+        (item["side"], item["draft_order"]): item
+        for item in selection["combinations"]
+    }
+    assert {key: item["count"] for key, item in combinations.items()} == {
+        ("blue", "first"): 1,
+        ("blue", "second"): 0,
+        ("red", "first"): 1,
+        ("red", "second"): 1,
+    }
+    assert combinations[("red", "first")]["game_ids"] == ["g3"]
+
+    game_one, games_two_plus = selection["by_game_number"]
+    assert game_one["game_number"] == "1"
+    assert game_one["games"] == 1
+    assert game_one["combinations"][0]["count"] == 1
+    assert games_two_plus["game_number"] == "2+"
+    assert games_two_plus["games"] == 2
+    assert games_two_plus["drafted_first"]["count"] == 1
+    assert "split evenly between blue and red side" in selection["summary"]
+
+
+def test_first_selection_excludes_games_with_conflicting_draft_order(con):
+    con.execute("INSERT INTO draft VALUES (?, ?, ?, ?)", ["g3", 7, "team-2", "Orianna"])
+
+    report = opponent_report("team-1", days=365, con=con)
+    selection = report["first_selection"]
+
+    assert selection["game_ids"] == ["g1", "g2"]
+    assert selection["games"] == 2
+    assert selection["drafted_first"]["count"] == 1
+    assert all("g3" not in pick["game_ids"] for pick in report["first_picks_when_drafting_first"])

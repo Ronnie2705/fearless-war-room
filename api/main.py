@@ -6,6 +6,7 @@ from api.insights import (
     get_by_game_number,
     get_first_phase_bans,
     get_first_picks,
+    get_first_selection,
     get_fearless_report,
     get_player_pools,
     get_sample,
@@ -53,7 +54,8 @@ def opponent_report(team_id: str, days: int = Query(default=180, ge=1), con=Depe
         "first_phase_bans": get_first_phase_bans(
             con, team_id, team_game_ids, sample["game_count"]
         ),
-        "first_picks": get_first_picks(con, team_id, team_game_ids),
+        "first_picks_when_drafting_first": get_first_picks(con, team_id, team_game_ids),
+        "first_selection": get_first_selection(con, team_id, team_game_ids),
         "player_pools": get_player_pools(con, team_id, team_game_ids),
         "by_game_number": get_by_game_number(con, team_id, team_game_ids),
     }
