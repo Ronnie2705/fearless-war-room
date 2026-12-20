@@ -12,3 +12,4 @@ def test_cors_allows_the_local_vite_frontend():
 
     assert cors.kwargs["allow_origins"] == ["http://localhost:5173"]
     assert "GET" in cors.kwargs["allow_methods"]
+    assert "POST" in cors.kwargs["allow_methods"]

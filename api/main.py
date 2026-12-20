@@ -13,12 +13,13 @@ from api.insights import (
     get_teams,
     get_window,
 )
+from api.series import SeriesSimulationRequest, get_champions, simulate_series
 
 app = FastAPI(title="Fearless War Room API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -75,3 +76,13 @@ def opponent_fearless(
     )
     report["window"]["days"] = days
     return report
+
+
+@app.get("/champions")
+def champions(con=Depends(get_db)):
+    return get_champions(con)
+
+
+@app.post("/series/simulate")
+def series_simulate(payload: SeriesSimulationRequest, con=Depends(get_db)):
+    return simulate_series(con, payload.dict())

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import {
   CartesianGrid,
   Line,
@@ -10,11 +11,11 @@ import {
   YAxis,
 } from "recharts";
 import type { TooltipProps } from "recharts";
-
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000").replace(
-  /\/$/,
-  "",
-);
+import { SeriesBoard } from "./SeriesBoard";
+import { requestJson } from "./api";
+import { DraftBoard } from "./pages/DraftBoard";
+import { OpponentPage } from "./pages/OpponentPage";
+import { TeamPicker } from "./pages/TeamPicker";
 
 type Insight = {
   n: number;
@@ -131,14 +132,10 @@ type FearlessReport = {
   summary: string;
 };
 
-type Tab = "tendencies" | "fearless";
+type Tab = "tendencies" | "fearless" | "series";
 
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`);
-  if (!response.ok) {
-    throw new Error(`The API returned ${response.status} for ${path}.`);
-  }
-  return response.json() as Promise<T>;
+  return requestJson<T>(path);
 }
 
 function formatPercent(value: number): string {
@@ -177,11 +174,14 @@ function EmptyState({ children }: { children: string }) {
   return <div className="empty-state">{children}</div>;
 }
 
-function App() {
+function LegacyApp() {
   const [teams, setTeams] = useState<Team[]>([]);
   const [search, setSearch] = useState("");
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
-  const [activeTab, setActiveTab] = useState<Tab>("tendencies");
+  const [activeTab, setActiveTab] = useState<Tab>(() => {
+    const saved = window.localStorage.getItem("fearless-active-tab");
+    return saved === "fearless" || saved === "series" ? saved : "tendencies";
+  });
   const [report, setReport] = useState<DraftReport | null>(null);
   const [fearless, setFearless] = useState<FearlessReport | null>(null);
   const [teamsLoading, setTeamsLoading] = useState(true);
@@ -193,7 +193,12 @@ function App() {
     let cancelled = false;
     getJson<Team[]>("/teams")
       .then((result) => {
-        if (!cancelled) setTeams(result);
+        if (!cancelled) {
+          setTeams(result);
+          const savedTeamId = window.localStorage.getItem("fearless-selected-team");
+          const savedTeam = result.find((team) => team.team_id === savedTeamId);
+          if (savedTeam) setSelectedTeam(savedTeam);
+        }
       })
       .catch((error: unknown) => {
         if (!cancelled) {
@@ -207,6 +212,10 @@ function App() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem("fearless-active-tab", activeTab);
+  }, [activeTab]);
 
   useEffect(() => {
     if (!selectedTeam) return;
@@ -247,10 +256,13 @@ function App() {
   function chooseTeam(team: Team) {
     setActiveTab("tendencies");
     setSelectedTeam(team);
+    window.localStorage.setItem("fearless-selected-team", team.team_id);
   }
 
   function returnToTeams() {
     setSelectedTeam(null);
+    window.localStorage.removeItem("fearless-selected-team");
+    setActiveTab("tendencies");
     setReport(null);
     setFearless(null);
     setReportError(null);
@@ -338,7 +350,7 @@ function App() {
                 Evidence from recent matches. Counts show how many games support each insight.
               </p>
             </div>
-            <div className="window-card">
+            {activeTab !== "series" ? <div className="window-card">
               <span>ANALYSIS WINDOW</span>
               <strong>{activeWindowDays} days</strong>
               <small>{formatDate(activeWindow?.start ?? selectedTeam.window.start)} — {formatDate(activeWindow?.end ?? selectedTeam.window.end)}</small>
@@ -347,7 +359,7 @@ function App() {
               ) : (
                 <span className="window-sample-note">Samples shown for each game and player</span>
               )}
-            </div>
+            </div> : null}
           </div>
 
           <div className="tabs" role="tablist" aria-label={`${selectedTeam.team_name} report sections`}>
@@ -367,9 +379,29 @@ function App() {
             >
               <span className="tab-index">02</span> Fearless
             </button>
+            <button
+              className={`tab-button ${activeTab === "series" ? "active" : ""}`}
+              onClick={() => setActiveTab("series")}
+              role="tab"
+              aria-selected={activeTab === "series"}
+            >
+              <span className="tab-index">03</span> Series draft board
+            </button>
           </div>
 
-          {reportLoading ? (
+          {activeTab === "series" ? (
+            <SeriesBoard
+              key={selectedTeam.team_id}
+              opponent={selectedTeam}
+              teams={teams}
+              onOpponentChange={(teamId) => {
+                const team = teams.find((item) => item.team_id === teamId);
+                if (!team) return;
+                setSelectedTeam(team);
+                window.localStorage.setItem("fearless-selected-team", team.team_id);
+              }}
+            />
+          ) : reportLoading ? (
             <EmptyState>Building the opponent report…</EmptyState>
           ) : reportError ? (
             <div className="error-panel" role="alert">
@@ -684,6 +716,39 @@ function FearlessPlayerRow({ player }: { player: FearlessPlayer }) {
         })}
       </div>
     </article>
+  );
+}
+
+function App() {
+  void LegacyApp;
+  return (
+    <BrowserRouter>
+      <main className="app-shell">
+        <header className="topbar">
+          <Link className="brand" to="/" aria-label="Fearless War Room home">
+            <span className="brand-mark">C9</span>
+            <span className="brand-copy">
+              <strong>FEARLESS</strong>
+              <span>WAR ROOM</span>
+            </span>
+          </Link>
+          <div className="topbar-right">
+            <span className="live-dot" />
+            <span>Draft intelligence</span>
+          </div>
+        </header>
+        <Routes>
+          <Route path="/" element={<TeamPicker />} />
+          <Route path="/teams/:id" element={<OpponentPage />} />
+          <Route path="/draft" element={<DraftBoard />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+        <footer className="page-footer">
+          <span>FEARLESS WAR ROOM</span>
+          <span>Numbers are backed by match samples · Roles are inferred from match data</span>
+        </footer>
+      </main>
+    </BrowserRouter>
   );
 }
 
