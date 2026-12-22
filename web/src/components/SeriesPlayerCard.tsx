@@ -3,6 +3,10 @@ import { ConfidenceTag } from "./ConfidenceTag";
 import { displayRole } from "./format";
 
 export function SeriesPlayerCard({ player }: { player: OpponentPlayer }) {
+  const hasUnavailableComfortPick = player.top_champions.some(
+    (champion) => champion.status !== "available",
+  );
+
   return (
     <article className="series-player-card">
       <div className="series-player-heading">
@@ -44,18 +48,22 @@ export function SeriesPlayerCard({ player }: { player: OpponentPlayer }) {
           </div>
         ))}
       </div>
-      <div className="likely-picks-heading">LIKELY NEXT PICKS</div>
-      {player.likely_next_picks.length ? (
-        <div className="likely-picks-list">
-          {player.likely_next_picks.map((pick) => (
-            <div className="likely-pick-row" key={pick.champion}>
-              <strong>{pick.champion}</strong>
-              <span>{pick.games} games · n={pick.n}<ConfidenceTag low={pick.low_confidence} /></span>
+      {hasUnavailableComfortPick && (
+        <>
+          <div className="likely-picks-heading">LIKELY NEXT PICKS</div>
+          {player.likely_next_picks.length ? (
+            <div className="likely-picks-list">
+              {player.likely_next_picks.map((pick) => (
+                <div className="likely-pick-row" key={pick.champion}>
+                  <strong>{pick.champion}</strong>
+                  <span>{pick.games} games · n={pick.n}<ConfidenceTag low={pick.low_confidence} /></span>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      ) : (
-        <p className="series-empty-note compact-empty">No unburned, unbanned champion history remains for this player.</p>
+          ) : (
+            <p className="series-empty-note compact-empty">No unburned, unbanned champion history remains for this player.</p>
+          )}
+        </>
       )}
     </article>
   );

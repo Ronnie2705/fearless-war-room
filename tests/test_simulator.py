@@ -4,7 +4,13 @@ import duckdb
 import pytest
 from fastapi import HTTPException
 
-from api.series import SeriesSimulationRequest, get_champions, simulate_series
+from api.series import (
+    SeriesSimulationRequest,
+    _ban_suggestions,
+    _summary,
+    get_champions,
+    simulate_series,
+)
 
 
 @pytest.fixture
@@ -145,11 +151,272 @@ def test_bo3_burns_either_teams_earlier_picks_and_ignores_future_game(
     assert [pick["champion"] for pick in recommendations] == ["Gnar"]
     assert recommendations[0]["n"] == 1
     assert recommendations[0]["low_confidence"] is True
-    assert "n=3" in report["summary"]
-    assert "Current Bot" in report["summary"]
-    assert "fewest comfort picks left" in report["summary"]
+    assert "Mid Player" in report["summary"]
+    assert "Banning Orianna leaves them 0" in report["summary"]
+    assert report["ban_suggestions"][0]["champion"] == "Orianna"
+    assert "leans on Orianna" not in report["summary"]
+    assert "; n=" not in report["summary"]
+    assert "fewest comfort picks left" not in report["summary"]
     assert report["window"]["days"] == 180
     assert report["evidence"]["game_ids"]
+
+
+def test_ban_suggestions_rank_shared_comfort_impact_before_games(con, bo3_request):
+    con.execute(
+        "UPDATE picks SET champion = 'Gnar' "
+        "WHERE player_id = 'mid-player' AND game_id = 'history-1'"
+    )
+    con.execute(
+        "UPDATE picks SET champion = 'Ezreal' "
+        "WHERE player_id = 'bot-current' AND game_id = 'history-3'"
+    )
+
+    report = simulate_series(con, bo3_request)
+
+    suggestions = report["ban_suggestions"]
+    assert [suggestion["champion"] for suggestion in suggestions] == [
+        "Gnar", "Orianna", "Varus"
+    ]
+    shared = suggestions[0]
+    assert shared["comfort_picks_removed"] == 2
+    assert shared["n"] == 2
+    assert shared["low_confidence"] is True
+    assert {
+        (player["player_name"], player["comfort_before"], player["comfort_after"])
+        for player in shared["affected_players"]
+    } == {
+        ("Top Player", 1, 0),
+        ("Mid Player", 2, 1),
+    }
+    assert all(
+        suggestion["champion"] not in {"Aatrox", "Ahri", "Jayce", "Rumble"}
+        for suggestion in suggestions
+    )
+
+
+def test_summary_matches_top_ban_when_comfort_counts_differ(con, bo3_request):
+    bo3_request["games"][1]["picks"].append(
+        {"team_id": "ours", "champion": "Orianna"}
+    )
+
+    report = simulate_series(con, bo3_request)
+
+    assert report["ban_suggestions"]
+    assert report["ban_suggestions"][0]["champion"] in report["summary"]
+    assert report["ban_suggestions"][0]["champion"] in {
+        champion["champion"]
+        for player in report["opponent_players"]
+        for champion in player["top_champions"]
+        if champion["status"] == "available"
+    }
+    assert "; n=" not in report["summary"]
+
+
+def test_tied_summary_does_not_recommend_unavailable_top_champion(con, bo3_request):
+    bo3_request["games"][1]["picks"].extend(
+        [
+            {"team_id": "ours", "champion": "Varus"},
+            {"team_id": "ours", "champion": "Gnar"},
+            {"team_id": "ours", "champion": "Orianna"},
+        ]
+    )
+
+    report = simulate_series(con, bo3_request)
+
+    assert report["ban_suggestions"] == []
+    assert "No available top-five comfort champions can be banned" in report["summary"]
+    assert "Varus" not in report["summary"]
+
+
+def test_ban_ranking_prefers_thinnest_pool_then_games_and_name():
+    def champion(name, games, n, status="available"):
+        return {
+            "champion": name,
+            "status": status,
+            "games": games,
+            "n": n,
+            "low_confidence": False,
+            "game_ids": [],
+        }
+
+    players = [
+        {
+            "player_id": "massu",
+            "player_name": "Massu",
+            "role": "bot",
+            "games": 28,
+            "comfort_left": 3,
+            "comfort_total": 5,
+            "top_champions": [
+                champion("Caitlyn", 8, 8, "picked"),
+                champion("Ezreal", 6, 6, "burned"),
+                champion("Jhin", 3, 3),
+                champion("Lucian", 3, 3),
+                champion("Xayah", 2, 2),
+            ],
+        },
+        {
+            "player_id": "other",
+            "player_name": "Other Player",
+            "role": "mid",
+            "games": 30,
+            "comfort_left": 4,
+            "comfort_total": 5,
+            "top_champions": [champion("Ashe", 15, 15)],
+        },
+    ]
+
+    suggestions = _ban_suggestions(players, {})
+
+    assert [suggestion["champion"] for suggestion in suggestions] == [
+        "Jhin", "Lucian", "Xayah", "Ashe"
+    ]
+    first_player = suggestions[0]["affected_players"][0]
+    assert (first_player["player_name"], first_player["comfort_before"], first_player["comfort_after"]) == (
+        "Massu", 3, 2
+    )
+    assert first_player["games"] == 3
+    assert first_player["player_games"] == 28
+    assert first_player["is_thinnest_pool"] is True
+
+    summary = _summary(players, suggestions)
+
+    assert summary == (
+        "Massu has the thinnest pool: 3 of 5 comfort picks left. "
+        "Banning Jhin leaves them 2."
+    )
+
+
+def test_flyquest_game_two_ranks_massu_jhin_first_after_game_one_picks(
+    con, monkeypatch
+):
+    def player(player_id, name, role, games, champions):
+        champion_pools = []
+        for champion_name, count in champions:
+            game_ids = [f"{player_id}-{champion_name}-{index}" for index in range(count)]
+            champion_pools.append(
+                {
+                    "champion": champion_name,
+                    "games": count,
+                    "n": count,
+                    "low_confidence": False,
+                    "game_ids": game_ids,
+                    "wins": 0,
+                    "win_rate": 0,
+                    "window": {"start": None, "end": None},
+                }
+            )
+        game_ids = sorted(
+            {game_id for champion in champion_pools for game_id in champion["game_ids"]}
+        )
+        return {
+            "player_id": player_id,
+            "player_name": name,
+            "role": role,
+            "current": True,
+            "games": games,
+            "n": games,
+            "low_confidence": False,
+            "game_ids": game_ids,
+            "window": {"start": None, "end": None},
+            "champions": champion_pools,
+        }
+
+    pools = [
+        player(
+            "massu",
+            "Massu",
+            "bot",
+            28,
+            [("Caitlyn", 8), ("Ezreal", 6), ("Jhin", 3), ("Lucian", 3), ("Xayah", 2)],
+        ),
+        player(
+            "other",
+            "Other Player",
+            "mid",
+            30,
+            [("Ashe", 15), ("Ahri", 10), ("Lux", 5), ("Morgana", 3), ("Jinx", 2)],
+        ),
+    ]
+    monkeypatch.setattr("api.series.get_player_pools", lambda *_: pools)
+    first_game_picks = [
+        "Ezreal", "Vi", "Leona", "Orianna", "Jayce",
+        "Karma", "Caitlyn", "Gnar", "Wukong", "Azir",
+    ]
+    request = {
+        "opponent_team_id": "opponent",
+        "our_team_id": "ours",
+        "format": "bo3",
+        "current_game": 2,
+        "games": [
+            {
+                "game_number": 1,
+                "picks": [
+                    {
+                        "team_id": "opponent" if index < 5 else "ours",
+                        "champion": champion_name,
+                    }
+                    for index, champion_name in enumerate(first_game_picks)
+                ],
+                "bans": [],
+            },
+            {"game_number": 2, "picks": [], "bans": []},
+        ],
+    }
+
+    report = simulate_series(con, request)
+
+    assert report["burned"]
+    assert {burn["champion"] for burn in report["burned"]} == set(first_game_picks)
+    assert report["ban_suggestions"][0]["champion"] == "Jhin"
+    massu_suggestion = report["ban_suggestions"][0]["affected_players"][0]
+    assert (massu_suggestion["comfort_before"], massu_suggestion["comfort_after"]) == (3, 2)
+    assert massu_suggestion["games"] == 3
+    assert massu_suggestion["player_games"] == 28
+    assert report["summary"] == (
+        "Massu has the thinnest pool: 3 of 5 comfort picks left. "
+        "Banning Jhin leaves them 2."
+    )
+
+
+def test_summary_explains_tied_top_bans_and_names_the_ranked_first():
+    players = [
+        {
+            "player_id": player_id,
+            "player_name": player_name,
+            "role": role,
+            "games": 37,
+            "comfort_left": 5,
+            "comfort_total": 5,
+            "top_champions": [
+                {
+                    "champion": champion,
+                    "status": "available",
+                    "games": 8,
+                    "n": 37,
+                    "low_confidence": False,
+                    "game_ids": [],
+                }
+            ],
+        }
+        for player_id, player_name, role, champion in [
+            ("caliste", "Caliste", "bot", "Corki"),
+            ("yike", "Yike", "jungle", "Vi"),
+            ("busio", "Busio", "support", "Nami"),
+        ]
+    ]
+    suggestions = _ban_suggestions(players, {})
+
+    summary = _summary(players, suggestions)
+
+    assert summary == (
+        "Caliste, Yike, Busio share the thinnest pool: 5 of 5 comfort picks left. "
+        "Banning Corki leaves them 4."
+    )
+    assert suggestions[0]["affected_players"][0]["games"] == 8
+    assert suggestions[0]["affected_players"][0]["player_games"] == 37
+    assert "leans on" not in summary
+    assert "; n=" not in summary
 
 
 def test_request_uses_current_game_field(bo3_request):

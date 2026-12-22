@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getChampions, simulateSeries } from "./api";
 import type { GameDraft, SimulationReport, Team } from "./api";
+import { BanSuggestionsPanel } from "./components/BanSuggestionsPanel";
 import { BurnedPanel } from "./components/BurnedPanel";
 import { SearchableSelect } from "./components/SearchableSelect";
 import { SeriesPlayerCard } from "./components/SeriesPlayerCard";
@@ -43,6 +44,7 @@ export function SeriesBoard({
   const [championError, setChampionError] = useState<string | null>(null);
   const [entryTeamId, setEntryTeamId] = useState(OUR_TEAM_ID);
   const [search, setSearch] = useState("");
+  const [selectedChampions, setSelectedChampions] = useState<string[]>([]);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -84,9 +86,19 @@ export function SeriesBoard({
     ? burnedInDraft.has(exactChampion.toLocaleLowerCase())
     : false;
   const entryAllowed = Boolean(exactChampion) && !currentChampionUsed && !selectedIsBurned;
+  const availableSelectedChampions = selectedChampions.filter((champion) => {
+    const key = champion.toLocaleLowerCase();
+    return champions.some((available) => available.toLocaleLowerCase() === key)
+      && !burnedInDraft.has(key)
+      && !usedInCurrentGame.has(key);
+  });
+  const canAddActions = selectedChampions.length > 0
+    ? availableSelectedChampions.length > 0
+    : entryAllowed;
 
   useEffect(() => {
     setSearch("");
+    setSelectedChampions([]);
     setSuggestionsOpen(false);
     setHighlightedIndex(-1);
   }, [board.activeGame]);
@@ -111,6 +123,7 @@ export function SeriesBoard({
 
   useEffect(() => {
     const controller = new AbortController();
+    setReport(null);
     setLoading(true);
     setError(null);
     simulateSeries({
@@ -135,6 +148,10 @@ export function SeriesBoard({
   }, [board, opponent.team_id]);
 
   function changeFormat(format: "bo3" | "bo5") {
+    setSearch("");
+    setSelectedChampions([]);
+    setSuggestionsOpen(false);
+    setHighlightedIndex(-1);
     setBoard((previous) => {
       const count = format === "bo5" ? 5 : 3;
       return {
@@ -152,6 +169,7 @@ export function SeriesBoard({
       games: emptyGames(previous.format === "bo5" ? 5 : 3),
     }));
     setSearch("");
+    setSelectedChampions([]);
     setSuggestionsOpen(false);
     setHighlightedIndex(-1);
     setError(null);
@@ -168,20 +186,30 @@ export function SeriesBoard({
   }
 
   function addAction(kind: "picks" | "bans") {
-    if (!exactChampion || !entryAllowed || (kind === "picks" && selectedIsBurned)) return;
+    const championsToAdd = selectedChampions.length > 0
+      ? availableSelectedChampions
+      : entryAllowed && exactChampion
+        ? [exactChampion]
+        : [];
+    if (championsToAdd.length === 0 || (kind === "picks" && selectedChampions.length === 0 && selectedIsBurned)) return;
     updateCurrentGame((game) => ({
       ...game,
-      [kind]: [...game[kind], { team_id: entryTeamId, champion: exactChampion }],
+      [kind]: [
+        ...game[kind],
+        ...championsToAdd.map((champion) => ({ team_id: entryTeamId, champion })),
+      ],
     }));
     setSearch("");
+    setSelectedChampions([]);
     setSuggestionsOpen(false);
     setHighlightedIndex(-1);
   }
 
-  function chooseChampion(champion: string) {
-    setSearch(champion);
-    setSuggestionsOpen(false);
-    setHighlightedIndex(-1);
+  function toggleChampion(champion: string) {
+    setSelectedChampions((previous) => previous.includes(champion)
+      ? previous.filter((selected) => selected !== champion)
+      : [...previous, champion]);
+    setSuggestionsOpen(true);
   }
 
   function handleChampionSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
@@ -195,7 +223,7 @@ export function SeriesBoard({
       setHighlightedIndex((previous) => previous < 0 ? visibleChampions.length - 1 : (previous + visibleChampions.length - 1) % visibleChampions.length);
     } else if (event.key === "Enter" && suggestionsOpen && visibleChampions.length > 0) {
       event.preventDefault();
-      chooseChampion(visibleChampions[highlightedIndex >= 0 && highlightedIndex < visibleChampions.length ? highlightedIndex : 0]);
+      toggleChampion(visibleChampions[highlightedIndex >= 0 && highlightedIndex < visibleChampions.length ? highlightedIndex : 0]);
     } else if (event.key === "Escape" && suggestionsOpen) {
       event.preventDefault();
       setSuggestionsOpen(false);
@@ -208,6 +236,10 @@ export function SeriesBoard({
       ...game,
       [kind]: game[kind].filter((_, index) => index !== actionIndex),
     }));
+  }
+
+  function removeSelectedChampion(champion: string) {
+    setSelectedChampions((previous) => previous.filter((selected) => selected !== champion));
   }
 
   const currentActions = [
@@ -281,6 +313,7 @@ export function SeriesBoard({
       </section>
 
       <SeriesSummaryPanel report={report} />
+      <BanSuggestionsPanel report={report} />
       <BurnedPanel report={report} currentGame={board.activeGame} />
 
       <section className="panel series-entry-panel">
@@ -300,6 +333,24 @@ export function SeriesBoard({
           />
           <div className="series-champion-search">
             <label htmlFor="series-champion-input">CHAMPION</label>
+            {selectedChampions.length > 0 ? (
+              <div aria-label="Selected champions" className="series-champion-selection">
+                <span className="series-selection-count">{selectedChampions.length} selected</span>
+                {selectedChampions.map((champion) => (
+                  <span className="series-champion-chip" key={champion}>
+                    {champion}
+                    <button
+                      aria-label={`Remove ${champion} from selection`}
+                      onClick={() => removeSelectedChampion(champion)}
+                      onPointerDown={(event) => event.preventDefault()}
+                      type="button"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            ) : null}
             <div className="series-champion-input-wrap">
               <input
                 aria-activedescendant={suggestionsOpen && highlightedIndex >= 0 && highlightedIndex < visibleChampions.length ? `series-champion-option-${highlightedIndex}` : undefined}
@@ -326,14 +377,14 @@ export function SeriesBoard({
               />
               {suggestionsOpen && (
                 <div className="series-champion-options">
-                  <div aria-label="Available champions" className="series-champion-options-list" id="series-champion-options" role="listbox">
+                  <div aria-label="Available champions" aria-multiselectable="true" className="series-champion-options-list" id="series-champion-options" role="listbox">
                     {visibleChampions.map((champion, index) => (
                       <button
-                        aria-selected={highlightedIndex === index}
-                        className={highlightedIndex === index ? "highlighted" : ""}
+                        aria-selected={selectedChampions.includes(champion)}
+                        className={`${highlightedIndex === index ? "highlighted" : ""}${selectedChampions.includes(champion) ? " selected" : ""}`}
                         id={`series-champion-option-${index}`}
                         key={champion}
-                        onClick={() => chooseChampion(champion)}
+                        onClick={() => toggleChampion(champion)}
                         onMouseEnter={() => setHighlightedIndex(index)}
                         onPointerDown={(event) => event.preventDefault()}
                         ref={(element) => { optionRefs.current[index] = element; }}
@@ -341,7 +392,8 @@ export function SeriesBoard({
                         tabIndex={-1}
                         type="button"
                       >
-                        {champion}
+                        <span>{champion}</span>
+                        {selectedChampions.includes(champion) ? <span aria-hidden="true">✓</span> : null}
                       </button>
                     ))}
                   </div>
@@ -352,7 +404,7 @@ export function SeriesBoard({
           </div>
           <button
             className="series-action-button pick-action"
-            disabled={!entryAllowed || selectedIsBurned}
+            disabled={!canAddActions || (selectedChampions.length === 0 && selectedIsBurned)}
             onClick={() => addAction("picks")}
             type="button"
           >
@@ -360,7 +412,7 @@ export function SeriesBoard({
           </button>
           <button
             className="series-action-button ban-action"
-            disabled={!entryAllowed}
+            disabled={!canAddActions}
             onClick={() => addAction("bans")}
             type="button"
           >

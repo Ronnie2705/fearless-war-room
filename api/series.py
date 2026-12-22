@@ -105,24 +105,123 @@ def _name_for_team(con, team_id: str, game_ids: list[str]) -> str:
     return row[0].strip() if row and row[0] and row[0].strip() else team_id
 
 
-def _summary(team_name: str, players: list[dict], current_game_number: int) -> str:
+def _ban_rank(suggestion: dict) -> tuple:
+    return (
+        -suggestion["comfort_picks_removed"],
+        min(
+            (player["comfort_after"] for player in suggestion["affected_players"]),
+            default=0,
+        ),
+        -suggestion["games_played"],
+        suggestion["champion"].casefold(),
+    )
+
+
+def _summary(players: list[dict], ranked_suggestions: list[dict]) -> str:
     if not players:
         return "No current-roster player histories are available in the last 180 days."
 
-    target = min(
-        players,
-        key=lambda player: (
-            player["comfort_left"],
-            (player["player_name"] or player["player_id"]).casefold(),
-            player["role"] or "",
+    if not ranked_suggestions:
+        return "No available top-five comfort champions can be banned right now."
+
+    leader = ranked_suggestions[0]
+    player = min(
+        leader["affected_players"],
+        key=lambda item: (
+            item["comfort_after"],
+            item["player_name"].casefold(),
+            item["player_id"],
         ),
     )
-    role = (target["role"] or "unassigned-role").replace("_", " ")
+    thinnest_count = min(item["comfort_left"] for item in players)
+    if player["comfort_before"] == thinnest_count:
+        thinnest_players = [
+            item["player_name"]
+            for item in players
+            if item["comfort_left"] == thinnest_count
+        ]
+        if len(thinnest_players) == 1:
+            pool_reason = f"{player['player_name']} has the thinnest pool"
+        else:
+            pool_reason = f"{', '.join(thinnest_players)} share the thinnest pool"
+        return (
+            f"{pool_reason}: {player['comfort_before']} of "
+            f"{player['comfort_total']} comfort picks left. "
+            f"Banning {leader['champion']} leaves them {player['comfort_after']}."
+        )
+
     return (
-        f"{target['player_name']} ({team_name}'s {role}) has the fewest comfort picks left: "
-        f"{target['comfort_left']} of {target['comfort_total']} known top-five champions "
-        f"remain available, based on n={target['n']} recent games for Game {current_game_number}."
+        f"Banning {leader['champion']} reduces {player['player_name']}'s comfort pool "
+        f"from {player['comfort_before']} to {player['comfort_after']} picks."
     )
+
+
+def _ban_suggestions(players: list[dict], api_window: dict) -> list[dict]:
+    candidates = {}
+    for player in players:
+        for champion in player["top_champions"]:
+            if champion["status"] != "available":
+                continue
+            key = champion["champion"].casefold()
+            candidate = candidates.setdefault(
+                key,
+                {"champion": champion["champion"], "affected_players": []},
+            )
+            candidate["affected_players"].append(
+                {
+                    "player_id": player["player_id"],
+                    "player_name": player["player_name"],
+                    "role": player["role"],
+                    "comfort_before": player["comfort_left"],
+                    "comfort_after": player["comfort_left"] - 1,
+                    "comfort_total": player["comfort_total"],
+                    "games": champion["games"],
+                    "player_games": player["games"],
+                    "n": champion["n"],
+                    "low_confidence": champion["low_confidence"],
+                    "game_ids": champion["game_ids"],
+                    "window": api_window,
+                }
+            )
+
+    suggestions = []
+    for candidate in candidates.values():
+        affected = sorted(
+            candidate["affected_players"],
+            key=lambda player: (
+                player["role"] or "",
+                player["player_name"].casefold(),
+                player["player_id"],
+            ),
+        )
+        evidence_game_ids = sorted(
+            {game_id for player in affected for game_id in player["game_ids"]}
+        )
+        suggestions.append(
+            {
+                "champion": candidate["champion"],
+                "comfort_picks_removed": len(affected),
+                "games_played": sum(player["games"] for player in affected),
+                "n": len(evidence_game_ids),
+                "low_confidence": any(player["low_confidence"] for player in affected),
+                "game_ids": evidence_game_ids,
+                "window": api_window,
+                "affected_players": affected,
+            }
+        )
+    for suggestion in suggestions:
+        affected_ids = {
+            player["player_id"] for player in suggestion["affected_players"]
+        }
+        lowest_pool_after_ban = min(
+            player["comfort_left"] - (player["player_id"] in affected_ids)
+            for player in players
+        )
+        for player in suggestion["affected_players"]:
+            player["is_thinnest_pool"] = (
+                player["comfort_after"] == lowest_pool_after_ban
+            )
+    return sorted(suggestions, key=_ban_rank)
 
 
 def simulate_series(con, request: dict) -> dict:
@@ -273,6 +372,8 @@ def simulate_series(con, request: dict) -> dict:
         key=lambda pick: (pick["role"] or "", pick["player_name"], -pick["games"], pick["champion"])
     )
     team_name = _name_for_team(con, opponent_team_id, game_ids)
+    ranked_ban_suggestions = _ban_suggestions(opponent_players, api_window)
+    ban_suggestions = ranked_ban_suggestions[:3]
     return {
         "opponent_team_id": opponent_team_id,
         "opponent_team_name": team_name,
@@ -284,5 +385,6 @@ def simulate_series(con, request: dict) -> dict:
         "burned": [burns[key] for key in sorted(burns, key=lambda key: (burns[key]["game_number"], key))],
         "opponent_players": opponent_players,
         "likely_next_picks": likely_next_picks,
-        "summary": _summary(team_name, opponent_players, current_game_number),
+        "ban_suggestions": ban_suggestions,
+        "summary": _summary(opponent_players, ranked_ban_suggestions),
     }

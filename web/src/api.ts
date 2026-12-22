@@ -135,6 +135,7 @@ export type PlayerChampion = Insight & {
   burned_in_game: number | null;
   games: number;
   game_ids: string[];
+  window: { days: number; start: string | null; end: string | null };
 };
 
 export type LikelyPick = PlayerChampion & {
@@ -155,6 +156,28 @@ export type OpponentPlayer = Insight & {
   likely_next_picks: LikelyPick[];
 };
 
+export type BanSuggestionPlayer = Insight & {
+  player_id: string;
+  player_name: string;
+  role: string | null;
+  comfort_before: number;
+  comfort_after: number;
+  games: number;
+  player_games: number;
+  is_thinnest_pool: boolean;
+  game_ids: string[];
+  window: { days: number; start: string | null; end: string | null };
+};
+
+export type BanSuggestion = Insight & {
+  champion: string;
+  comfort_picks_removed: number;
+  games_played: number;
+  game_ids: string[];
+  window: { days: number; start: string | null; end: string | null };
+  affected_players: BanSuggestionPlayer[];
+};
+
 export type SimulationReport = {
   opponent_team_name: string;
   format: "bo3" | "bo5";
@@ -164,6 +187,7 @@ export type SimulationReport = {
   burned: { champion: string; game_number: number; team_id: string }[];
   opponent_players: OpponentPlayer[];
   likely_next_picks: LikelyPick[];
+  ban_suggestions: BanSuggestion[];
   summary: string;
 };
 
