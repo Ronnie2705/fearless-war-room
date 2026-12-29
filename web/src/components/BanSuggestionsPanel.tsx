@@ -23,9 +23,14 @@ export function BanSuggestionsPanel({ report }: { report: SimulationReport | nul
             <article className="ban-suggestion" key={suggestion.champion}>
               <div className="ban-suggestion-heading">
                 <strong><span>0{index + 1}</span>{suggestion.champion}</strong>
-                <span>
-                  removes {suggestion.comfort_picks_removed} comfort {suggestion.comfort_picks_removed === 1 ? "pick" : "picks"}
-                </span>
+                <div>
+                  <span>
+                    removes {suggestion.comfort_picks_removed} comfort {suggestion.comfort_picks_removed === 1 ? "pick" : "picks"}
+                  </span>
+                  {suggestion.pocket_pick_forced ? (
+                    <strong className="ban-pocket-impact">Pocket-pick estimate: ~-1.6 pts for them</strong>
+                  ) : null}
+                </div>
               </div>
               <div className="ban-suggestion-players">
                 {suggestion.affected_players.map((player) => (

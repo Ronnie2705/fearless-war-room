@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getChampions, simulateSeries } from "./api";
-import type { GameDraft, SimulationReport, Team } from "./api";
+import { useSearchParams } from "react-router-dom";
+import { getChampions, getWinProbability, simulateSeries } from "./api";
+import type { GameDraft, SimulationReport, Team, WinProbabilityReport } from "./api";
 import { BanSuggestionsPanel } from "./components/BanSuggestionsPanel";
 import { BurnedPanel } from "./components/BurnedPanel";
 import { SearchableSelect } from "./components/SearchableSelect";
 import { SeriesPlayerCard } from "./components/SeriesPlayerCard";
 import { SeriesSummaryPanel } from "./components/SeriesSummaryPanel";
+import { WinProbabilityPanel } from "./components/WinProbabilityPanel";
+import {
+  resetSeriesSearchParams,
+  restoreSeriesFromSearchParams,
+  syncSeriesSearchParams,
+} from "./seriesUrlState";
+import type { SeriesBoardState } from "./seriesUrlState";
 const OUR_TEAM_ID = "47351";
-
-type BoardState = {
-  format: "bo3" | "bo5";
-  activeGame: number;
-  games: GameDraft[];
-};
 
 function emptyGames(count: number, previous: GameDraft[] = []): GameDraft[] {
   return Array.from({ length: count }, (_, index) => previous[index] ?? {
@@ -35,7 +37,13 @@ export function SeriesBoard({
   teams: Team[];
   onOpponentChange: (teamId: string) => void;
 }) {
-  const [board, setBoard] = useState<BoardState>(() => ({
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [initialSeries] = useState(() => restoreSeriesFromSearchParams(
+    searchParams,
+    opponent.team_id,
+    OUR_TEAM_ID,
+  ));
+  const [board, setBoard] = useState<SeriesBoardState>(() => initialSeries?.board ?? ({
     format: "bo3",
     activeGame: 1,
     games: emptyGames(3),
@@ -43,6 +51,8 @@ export function SeriesBoard({
   const [champions, setChampions] = useState<string[]>([]);
   const [championError, setChampionError] = useState<string | null>(null);
   const [entryTeamId, setEntryTeamId] = useState(OUR_TEAM_ID);
+  const [entryRole, setEntryRole] = useState("unassigned");
+  const [cloud9Side, setCloud9Side] = useState<"blue" | "red">(initialSeries?.cloud9Side ?? "blue");
   const [search, setSearch] = useState("");
   const [selectedChampions, setSelectedChampions] = useState<string[]>([]);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
@@ -51,6 +61,9 @@ export function SeriesBoard({
   const [report, setReport] = useState<SimulationReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [winProbability, setWinProbability] = useState<WinProbabilityReport | null>(null);
+  const [winProbabilityLoading, setWinProbabilityLoading] = useState(false);
+  const [winProbabilityError, setWinProbabilityError] = useState<string | null>(null);
 
   const gameCount = board.format === "bo5" ? 5 : 3;
   const currentDraft = board.games[board.activeGame - 1] ?? {
@@ -95,6 +108,19 @@ export function SeriesBoard({
   const canAddActions = selectedChampions.length > 0
     ? availableSelectedChampions.length > 0
     : entryAllowed;
+
+  useEffect(() => {
+    const nextSearchParams = syncSeriesSearchParams(
+      searchParams,
+      opponent.team_id,
+      OUR_TEAM_ID,
+      board,
+      cloud9Side,
+    );
+    if (nextSearchParams.toString() !== searchParams.toString()) {
+      setSearchParams(nextSearchParams, { replace: true });
+    }
+  }, [board, cloud9Side, opponent.team_id, searchParams, setSearchParams]);
 
   useEffect(() => {
     setSearch("");
@@ -147,6 +173,34 @@ export function SeriesBoard({
     return () => controller.abort();
   }, [board, opponent.team_id]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setWinProbability(null);
+    setWinProbabilityLoading(true);
+    setWinProbabilityError(null);
+    getWinProbability({
+      blue_team_id: cloud9Side === "blue" ? OUR_TEAM_ID : opponent.team_id,
+      red_team_id: cloud9Side === "blue" ? opponent.team_id : OUR_TEAM_ID,
+      picks: currentDraft.picks.map((pick) => ({
+        team_id: pick.team_id,
+        role: pick.role ?? "unassigned",
+        champion: pick.champion,
+      })),
+    }, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setWinProbability(result);
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted && reason instanceof Error && reason.name !== "AbortError") {
+          setWinProbabilityError(reason.message);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setWinProbabilityLoading(false);
+      });
+    return () => controller.abort();
+  }, [board.activeGame, cloud9Side, currentDraft.picks, opponent.team_id]);
+
   function changeFormat(format: "bo3" | "bo5") {
     setSearch("");
     setSelectedChampions([]);
@@ -163,11 +217,15 @@ export function SeriesBoard({
   }
 
   function resetSeries() {
-    setBoard((previous) => ({
-      format: previous.format,
+    setBoard(() => ({
+      format: "bo3",
       activeGame: 1,
-      games: emptyGames(previous.format === "bo5" ? 5 : 3),
+      games: emptyGames(3),
     }));
+    setCloud9Side("blue");
+    setEntryTeamId(OUR_TEAM_ID);
+    setEntryRole("unassigned");
+    setSearchParams(resetSeriesSearchParams(searchParams, opponent.team_id), { replace: true });
     setSearch("");
     setSelectedChampions([]);
     setSuggestionsOpen(false);
@@ -196,7 +254,11 @@ export function SeriesBoard({
       ...game,
       [kind]: [
         ...game[kind],
-        ...championsToAdd.map((champion) => ({ team_id: entryTeamId, champion })),
+        ...championsToAdd.map((champion) => ({
+          team_id: entryTeamId,
+          champion,
+          ...(kind === "picks" ? { role: entryRole } : {}),
+        })),
       ],
     }));
     setSearch("");
@@ -313,13 +375,23 @@ export function SeriesBoard({
       </section>
 
       <SeriesSummaryPanel report={report} />
+      <WinProbabilityPanel
+        cloud9Side={cloud9Side}
+        error={winProbabilityError}
+        loading={winProbabilityLoading}
+        onSideChange={setCloud9Side}
+        opponentName={opponent.team_name}
+        ourTeamId={OUR_TEAM_ID}
+        ourTeamName={ourTeam?.team_name ?? "Cloud9 Kia"}
+        report={winProbability}
+      />
       <BanSuggestionsPanel report={report} />
       <BurnedPanel report={report} currentGame={board.activeGame} />
 
       <section className="panel series-entry-panel">
         <div className="panel-heading">
           <div><span className="panel-icon entry-icon">＋</span><h2>Game {board.activeGame} draft</h2></div>
-          <span className="panel-caption">Series entries stay in memory</span>
+          <span className="panel-caption">Series entries are saved in this link</span>
         </div>
         <div className="series-entry-controls">
           <SearchableSelect
@@ -331,6 +403,17 @@ export function SeriesBoard({
             ]}
             value={entryTeamId}
           />
+          <div className="series-role-select">
+            <label htmlFor="series-pick-role">PICK ROLE</label>
+            <select id="series-pick-role" onChange={(event) => setEntryRole(event.target.value)} value={entryRole}>
+              <option value="unassigned">Unassigned</option>
+              <option value="top">Top</option>
+              <option value="jungle">Jungle</option>
+              <option value="mid">Mid</option>
+              <option value="bot">Bot</option>
+              <option value="support">Support</option>
+            </select>
+          </div>
           <div className="series-champion-search">
             <label htmlFor="series-champion-input">CHAMPION</label>
             {selectedChampions.length > 0 ? (
@@ -431,7 +514,10 @@ export function SeriesBoard({
               <div className={`series-action-row ${kind === "picks" ? "is-pick" : "is-ban"}`} key={actionKey(action, index)}>
                 <span className="series-action-type">{kind === "picks" ? "PICK" : "BAN"}</span>
                 <strong>{action.champion}</strong>
-                <span>{action.team_id === OUR_TEAM_ID ? (ourTeam?.team_name ?? "Cloud9 Kia") : opponent.team_name}</span>
+                <span>
+                  {action.team_id === OUR_TEAM_ID ? (ourTeam?.team_name ?? "Cloud9 Kia") : opponent.team_name}
+                  {kind === "picks" ? ` · ${action.role === "unassigned" ? "role unassigned" : action.role ?? "role unassigned"}` : ""}
+                </span>
                 <button aria-label={`Remove ${action.champion}`} onClick={() => removeAction(kind, index)} type="button">Remove</button>
               </div>
             ))}

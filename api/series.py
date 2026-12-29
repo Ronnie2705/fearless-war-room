@@ -133,6 +133,69 @@ def _summary(players: list[dict], ranked_suggestions: list[dict]) -> str:
             item["player_id"],
         ),
     )
+    if len({item["comfort_left"] for item in players}) == 1:
+        players_by_id = {item["player_id"]: item for item in players}
+        concentrated_picks = []
+        for suggestion in ranked_suggestions:
+            for affected in suggestion["affected_players"]:
+                pool = players_by_id.get(affected["player_id"])
+                if pool is None:
+                    continue
+                available = [
+                    champion
+                    for champion in pool["top_champions"]
+                    if champion["status"] == "available"
+                ]
+                most_played = min(
+                    available,
+                    key=lambda champion: (
+                        -champion["games"],
+                        champion["champion"].casefold(),
+                    ),
+                    default=None,
+                )
+                if (
+                    most_played is None
+                    or most_played["champion"].casefold()
+                    != suggestion["champion"].casefold()
+                ):
+                    continue
+                player_games = affected["player_games"]
+                games = affected["games"]
+                if player_games <= 0:
+                    continue
+                concentrated_picks.append(
+                    {
+                        "share": games / player_games,
+                        "games": games,
+                        "champion": suggestion["champion"],
+                        "player": pool,
+                        "player_games": player_games,
+                    }
+                )
+
+        if concentrated_picks:
+            pick = min(
+                concentrated_picks,
+                key=lambda item: (
+                    -item["share"],
+                    -item["games"],
+                    item["champion"].casefold(),
+                    item["player"]["player_name"].casefold(),
+                    item["player"]["player_id"],
+                ),
+            )
+            return (
+                f"{pick['player']['player_name']} leans on {pick['champion']} "
+                f"({pick['games']} of {pick['player_games']} games). "
+                "Banning it removes their most-played available comfort champion."
+            )
+
+        return (
+            f"Banning {leader['champion']} reduces {player['player_name']}'s comfort pool "
+            f"from {player['comfort_before']} to {player['comfort_after']} picks."
+        )
+
     thinnest_count = min(item["comfort_left"] for item in players)
     if player["comfort_before"] == thinnest_count:
         thinnest_players = [
@@ -181,6 +244,12 @@ def _ban_suggestions(players: list[dict], api_window: dict) -> list[dict]:
                     "low_confidence": champion["low_confidence"],
                     "game_ids": champion["game_ids"],
                     "window": api_window,
+                    "pocket_pick_forced": champion["games"] > 1 and not any(
+                        known["status"] == "available"
+                        and known["games"] > 1
+                        and known["champion"].casefold() != key
+                        for known in player.get("all_champions", player["top_champions"])
+                    ),
                 }
             )
 
@@ -204,6 +273,12 @@ def _ban_suggestions(players: list[dict], api_window: dict) -> list[dict]:
                 "games_played": sum(player["games"] for player in affected),
                 "n": len(evidence_game_ids),
                 "low_confidence": any(player["low_confidence"] for player in affected),
+                "pocket_pick_forced": any(
+                    player["pocket_pick_forced"] for player in affected
+                ),
+                "pocket_pick_impact_points": -1.6 if any(
+                    player["pocket_pick_forced"] for player in affected
+                ) else None,
                 "game_ids": evidence_game_ids,
                 "window": api_window,
                 "affected_players": affected,
@@ -305,6 +380,19 @@ def simulate_series(con, request: dict) -> dict:
     for player in player_pools:
         player_name = (player["player_name"] or player["player_id"]).strip()
         top_champions = []
+        all_champions = []
+        for pool in player["champions"]:
+            status, burned_in = _status(
+                pool["champion"], burns, current_picks, current_bans
+            )
+            all_champions.append(
+                {
+                    "champion": pool["champion"],
+                    "games": pool["games"],
+                    "status": status,
+                    "burned_in_game": burned_in,
+                }
+            )
         for pool in player["champions"][:5]:
             status, burned_in = _status(
                 pool["champion"], burns, current_picks, current_bans
@@ -359,6 +447,7 @@ def simulate_series(con, request: dict) -> dict:
                 "game_ids": player["game_ids"],
                 "window": api_window,
                 "top_champions": top_champions,
+                "all_champions": all_champions,
                 "comfort_left": sum(
                     champion["status"] == "available" for champion in top_champions
                 ),
@@ -374,6 +463,8 @@ def simulate_series(con, request: dict) -> dict:
     team_name = _name_for_team(con, opponent_team_id, game_ids)
     ranked_ban_suggestions = _ban_suggestions(opponent_players, api_window)
     ban_suggestions = ranked_ban_suggestions[:3]
+    for player in opponent_players:
+        player.pop("all_champions", None)
     return {
         "opponent_team_id": opponent_team_id,
         "opponent_team_name": team_name,

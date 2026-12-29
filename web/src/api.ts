@@ -121,6 +121,7 @@ export type FearlessReport = {
 export type DraftAction = {
   team_id: string;
   champion: string;
+  role?: string;
 };
 
 export type GameDraft = {
@@ -176,6 +177,8 @@ export type BanSuggestion = Insight & {
   game_ids: string[];
   window: { days: number; start: string | null; end: string | null };
   affected_players: BanSuggestionPlayer[];
+  pocket_pick_forced: boolean;
+  pocket_pick_impact_points: number | null;
 };
 
 export type SimulationReport = {
@@ -197,6 +200,54 @@ export type SimulateSeriesRequest = {
   format: "bo3" | "bo5";
   current_game: number;
   games: GameDraft[];
+};
+
+export type WinProbabilityPick = {
+  team_id: string;
+  role: string;
+  champion: string;
+  side: "blue" | "red";
+  player_id: string | null;
+  player_name: string | null;
+  player_resolved: boolean;
+  champion_strength: number;
+  champion_games: number;
+  champion_wins: number;
+  pocket_pick: boolean | null;
+  pocket_share: number;
+  n: number;
+  window: { days: "all" | number; start: string | null; end: string | null };
+  evidence: { game_ids: string[] };
+  player_evidence: {
+    n: number;
+    window: { days: number; start: string | null; end: string | null };
+    game_ids: string[];
+  };
+};
+
+export type WinProbabilityReport = {
+  p_blue: number;
+  interval_80: { low: number; high: number };
+  team_strength_only: number;
+  draft_adjustment: number;
+  pick_contributions: WinProbabilityPick[];
+  feature_values: Record<string, number>;
+  team_evidence: Record<string, {
+    n: number;
+    window: { days: "all" | number; start: string | null; end: string | null };
+    game_ids: string[];
+  }>;
+  n: number;
+  window: { days: "all" | number; start: string | null; end: string | null };
+  history_window: { days: number; start: string | null; end: string | null };
+  evidence: { game_ids: string[] };
+  bootstrap_replicates: number;
+};
+
+export type WinProbabilityRequest = {
+  blue_team_id: string;
+  red_team_id: string;
+  picks: { team_id: string; role: string; champion: string }[];
 };
 
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -232,6 +283,18 @@ export function simulateSeries(
   signal?: AbortSignal,
 ): Promise<SimulationReport> {
   return requestJson<SimulationReport>("/series/simulate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+export function getWinProbability(
+  payload: WinProbabilityRequest,
+  signal?: AbortSignal,
+): Promise<WinProbabilityReport> {
+  return requestJson<WinProbabilityReport>("/winprob", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

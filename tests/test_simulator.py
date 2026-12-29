@@ -151,10 +151,12 @@ def test_bo3_burns_either_teams_earlier_picks_and_ignores_future_game(
     assert [pick["champion"] for pick in recommendations] == ["Gnar"]
     assert recommendations[0]["n"] == 1
     assert recommendations[0]["low_confidence"] is True
-    assert "Mid Player" in report["summary"]
-    assert "Banning Orianna leaves them 0" in report["summary"]
+    assert report["summary"] == (
+        "Current Bot leans on Varus (3 of 3 games). "
+        "Banning it removes their most-played available comfort champion."
+    )
+    assert "Varus" in {suggestion["champion"] for suggestion in report["ban_suggestions"]}
     assert report["ban_suggestions"][0]["champion"] == "Orianna"
-    assert "leans on Orianna" not in report["summary"]
     assert "; n=" not in report["summary"]
     assert "fewest comfort picks left" not in report["summary"]
     assert report["window"]["days"] == 180
@@ -410,13 +412,103 @@ def test_summary_explains_tied_top_bans_and_names_the_ranked_first():
     summary = _summary(players, suggestions)
 
     assert summary == (
-        "Caliste, Yike, Busio share the thinnest pool: 5 of 5 comfort picks left. "
-        "Banning Corki leaves them 4."
+        "Caliste leans on Corki (8 of 37 games). "
+        "Banning it removes their most-played available comfort champion."
     )
     assert suggestions[0]["affected_players"][0]["games"] == 8
     assert suggestions[0]["affected_players"][0]["player_games"] == 37
-    assert "leans on" not in summary
     assert "; n=" not in summary
+
+
+def test_summary_partial_comfort_tie_still_identifies_thinnest_pool():
+    def player(player_id, name, comfort_left, champion):
+        return {
+            "player_id": player_id,
+            "player_name": name,
+            "role": "mid",
+            "games": 28,
+            "comfort_left": comfort_left,
+            "comfort_total": 5,
+            "top_champions": [
+                {
+                    "champion": champion,
+                    "status": "available",
+                    "games": 6,
+                    "n": 6,
+                    "low_confidence": False,
+                    "game_ids": [],
+                }
+            ],
+        }
+
+    players = [
+        player("thin", "Thin Player", 4, "Ahri"),
+        player("tied-one", "Tied One", 5, "Corki"),
+        player("tied-two", "Tied Two", 5, "Vi"),
+    ]
+    summary = _summary(players, _ban_suggestions(players, {}))
+
+    assert summary == (
+        "Thin Player has the thinnest pool: 4 of 5 comfort picks left. "
+        "Banning Ahri leaves them 3."
+    )
+
+
+def test_equal_comfort_summary_does_not_call_unavailable_champion_a_ban():
+    players = [
+        {
+            "player_id": "player-a",
+            "player_name": "Player A",
+            "role": "top",
+            "games": 28,
+            "comfort_left": 4,
+            "comfort_total": 5,
+            "top_champions": [
+                {
+                    "champion": "Gnar",
+                    "status": "picked",
+                    "games": 12,
+                    "n": 12,
+                    "low_confidence": False,
+                    "game_ids": [],
+                },
+                {
+                    "champion": "Vi",
+                    "status": "available",
+                    "games": 6,
+                    "n": 6,
+                    "low_confidence": False,
+                    "game_ids": [],
+                },
+            ],
+        },
+        {
+            "player_id": "player-b",
+            "player_name": "Player B",
+            "role": "mid",
+            "games": 40,
+            "comfort_left": 4,
+            "comfort_total": 5,
+            "top_champions": [
+                {
+                    "champion": "Lux",
+                    "status": "available",
+                    "games": 3,
+                    "n": 3,
+                    "low_confidence": False,
+                    "game_ids": [],
+                }
+            ],
+        },
+    ]
+
+    summary = _summary(players, _ban_suggestions(players, {}))
+
+    assert summary == (
+        "Player A leans on Vi (6 of 28 games). "
+        "Banning it removes their most-played available comfort champion."
+    )
+    assert "Gnar" not in summary
 
 
 def test_request_uses_current_game_field(bo3_request):

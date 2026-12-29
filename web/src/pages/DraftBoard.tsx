@@ -5,6 +5,7 @@ import type { Team } from "../api";
 import { EmptyState } from "../components/EmptyState";
 import { SearchableSelect } from "../components/SearchableSelect";
 import { SeriesBoard } from "../SeriesBoard";
+import { selectOpponentSearchParams } from "../seriesUrlState";
 
 const OUR_TEAM_ID = "47351";
 
@@ -34,7 +35,7 @@ export function DraftBoard() {
   }, []);
 
   function chooseOpponent(teamId: string) {
-    setSearchParams({ opponent_id: teamId });
+    setSearchParams(selectOpponentSearchParams(searchParams, teamId));
   }
 
   if (loading) return <section className="page-width"><EmptyState>Loading teams for the series board…</EmptyState></section>;

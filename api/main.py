@@ -14,6 +14,7 @@ from api.insights import (
     get_window,
 )
 from api.series import SeriesSimulationRequest, get_champions, simulate_series
+from api.winprob import WinProbabilityRequest, estimate_winprob
 
 app = FastAPI(title="Fearless War Room API")
 app.add_middleware(
@@ -86,3 +87,8 @@ def champions(con=Depends(get_db)):
 @app.post("/series/simulate")
 def series_simulate(payload: SeriesSimulationRequest, con=Depends(get_db)):
     return simulate_series(con, payload.dict())
+
+
+@app.post("/winprob")
+def win_probability(payload: WinProbabilityRequest, con=Depends(get_db)):
+    return estimate_winprob(con, payload)
